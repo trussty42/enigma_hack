@@ -31,6 +31,16 @@ def normalize(text):
     return " ".join(re.findall(r"[а-яa-z0-9]+", text))
 
 
+# «подключить безлимит», «нужно больше гигов» — названия такого нет, предлагаем интернет-услуги из каталога
+INTERNET_WORDS = re.compile(r"безлим|интернет|инет|гиг|\bгб\b|трафик")
+
+
+def internet_offers(catalog, limit=2):
+    """Интернет-услуги из каталога абонента, которые он может подключить сам (цена известна)."""
+    return [s for s in catalog if "интернет" in s["name"].casefold() and s.get("can_activate") is True
+            and s.get("is_active") is not True and total([s], "price_rub") is not None][:limit]
+
+
 def service_action(profile, intent, name):
     enable = intent is Intent.ENABLE_SERVICE
     action, verb = ("activate", "Подключить") if enable else ("deactivate", "Отключить")
@@ -51,6 +61,13 @@ def service_action(profile, intent, name):
         matches = [s for s in catalog if digits == re.findall(r"\d+", normalize(s["name"]))
                    and SequenceMatcher(None, query, normalize(s["name"])).ratio() >= 0.78]
         if not matches:
+            offers = internet_offers(catalog) if enable and INTERNET_WORDS.search(query) else []
+            if offers:
+                lines = "; ".join(f"«{s['name']}» — {events.rub(total([s], 'price_rub')) if total([s], 'price_rub') else 'бесплатно'}"
+                                  for s in offers)
+                return reply(f"Услуги «{name.strip()}» в каталоге вашего номера нет. Для интернета можно подключить: {lines}.",
+                             [events.service_button(f"Подключить «{s['name']}»", s["id"], "activate", catalog) for s in offers],
+                             facts={f"price_{s['id']}": total([s], "price_rub") for s in offers})
             return reply("В каталоге вашего номера такой услуги не нашлось. Уточните название.", route=Route.CLARIFY)
         clarify = True
     else:

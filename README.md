@@ -20,12 +20,16 @@
 
 ## Запуск
 
-Всё вместе (приложение, агент, прокси модели):
+Всё вместе (приложение, агент, прокси модели) — одной командой из корня репозитория:
 ```bash
-cd team-kit
-cp .env.example .env    # заполнить CLIENT_ID, CLIENT_SECRET, GIGACHAT_CREDENTIALS
-docker compose up --build
+docker compose up
 ```
+Перед первым запуском создайте `.env` из примера и впишите доступ команды (`CLIENT_ID`, `CLIENT_SECRET`, `GIGACHAT_CREDENTIALS`):
+```bash
+cp .env.example .env
+```
+Образы пересобираются при каждом `docker compose up` (`pull_policy: build`, из кеша — быстро), поэтому после `git pull`
+старый агент или старое приложение не останутся. Без ключа GigaChat агент работает на шаблонах.
 Приложение — http://localhost:3000, агент — http://localhost:8000/docs, прокси модели — http://localhost:8090.
 Логи диалогов (маршрут, намерение, токены и цена модели) — `logs/dialogs.jsonl` в корне репозитория.
 
@@ -36,7 +40,7 @@ pip install -r agent/requirements.txt
 uvicorn agent.app:app --reload --port 8000
 ```
 
-### Настройки (`team-kit/.env`)
+### Настройки (`.env` в корне репозитория)
 
 | Переменная | Зачем |
 |---|---|
@@ -101,7 +105,8 @@ LLM_PHRASE=1 LLM_CLASSIFY=1 LLM_BASE_URL=http://localhost:8090/v1 python evals/r
 | `agent/validate.py` | проверка ответа модели: числа и даты только из шаблона, язык, обрывы, повторы, утечки | Данил |
 | `evals/` | сценарии и прогон метрик | все |
 | `tests/` | юнит-тесты; `tests/fixtures/stand/` — настоящие профили стенда | все |
-| `team-kit/` | приложение организаторов (у нас изменены только темы-подсказки на пустом экране чата) и `docker-compose.yml` | — |
+| `team-kit/app/` | приложение организаторов; у нас изменены: темы-подсказки и меню частых вопросов в чате, неактивная кнопка оператора после передачи | — |
+| `docker-compose.yml`, `.env.example` | запуск всего одной командой `docker compose up` из корня | — |
 | `infra/gpt2giga/` | OpenAI-совместимый прокси к GigaChat | Данил |
 
 ## Что нельзя

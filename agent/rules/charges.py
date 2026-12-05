@@ -1,10 +1,25 @@
 """Объяснение списаний по операциям текущего абонента."""
+import re
 from datetime import date
 from decimal import Decimal
 
 from agent import events
 from agent.contracts import Answer, Intent, Route
 from agent.rules.account import total
+
+
+# «почему списали 200 рублей» — сумма, которую назвал абонент
+NAMED_SUM = re.compile(r"(\d+(?:[.,]\d{1,2})?)\s*(?:р\b|руб|₽|рубл)")
+
+
+def named_sums(question):
+    out = []
+    for raw in NAMED_SUM.findall(str(question or "").casefold()):
+        try:
+            out.append(Decimal(raw.replace(",", ".")))
+        except ArithmeticError:
+            pass
+    return out
 
 
 def explain_charges(profile, question, refund=False):
@@ -48,13 +63,21 @@ def explain_charges(profile, question, refund=False):
     else:
         text = "В доступных операциях платных списаний нет."
 
+    # Абонент назвал сумму, а в детализации такого списания нет — честно говорим и зовём оператора
+    prices = {total([op], "price") for op in operations} if isinstance(operations, list) else set()
+    missing = [x for x in named_sums(question) if x not in prices]
+    if missing and not refund:
+        text += "\nСписания на названную вами сумму в доступной детализации нет — проверить его поможет оператор."
+        buttons["operator"] = events.handoff_button(f"Абонент спрашивает о списании, которого нет в детализации. "
+                                                    f"Вопрос: {str(question)[:300]}", "Проверить списание с оператором")
+
     intent = Intent.DISPUTE_CHARGE
     if refund:
         return Answer(route=Route.HANDOFF, intent=intent, facts_used=amounts,
                       template_text="Передаю запрос на возврат оператору.",
                       handoff={"question": question, "summary": f"Абонент просит возврат. {text}",
                                "checked": ["детализация"] if isinstance(operations, list) else [], "intent": intent.value})
-    if incomplete:
+    if incomplete and "operator" not in buttons:
         buttons["operator"] = events.handoff_button(text)
     return Answer(route=Route.SOLVE, intent=intent, template_text=text,
                   facts_used=amounts, buttons=list(buttons.values()))
