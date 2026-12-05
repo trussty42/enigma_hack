@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { runAgent } from '../agent';
 import { getToken, handoff, withToken } from '../stand';
-import { IconBack, IconBot, IconSend, IconCopy, IconCheck } from '../icons';
+import { IconBack, IconBot, IconSend, IconCopy, IconCheck, IconTopics } from '../icons';
 import Hourglass from '../components/Hourglass';
 import ServiceSheet from '../components/ServiceSheet';
 import TopUpSheet from '../components/TopUpSheet';
@@ -50,6 +50,7 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
   const [topUp, setTopUp] = useState(null);         // кнопка пополнения { kind: 'topup', amount }
   const [sheet, setSheet] = useState(null);         // кнопка услуги, для которой открыт диалог подтверждения
   const [copiedId, setCopiedId] = useState(null);
+  const [topicsOpen, setTopicsOpen] = useState(false); // меню частых вопросов над полем ввода
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const endRef = useRef(null);
@@ -60,7 +61,11 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
   const push = (m) => setMessages((prev) => [...prev, { id: nid(), time: now(), ...m }]);
   const patch = (id, fn) => setMessages((prev) => prev.map((m) => (m.id === id ? fn(m) : m)));
 
+  const [handingOff, setHandingOff] = useState(false); // идёт передача оператору — повторно не жмём
+
   const doHandoff = async (ev) => {
+    if (handingOff || persona === 'operator') return;
+    setHandingOff(true);
     const question = ev.question || messagesRef.current.find((m) => m.role === 'user')?.text || '';
     try {
       const r = await handoff({ summary: ev.summary || '', question, checked: ev.checked || null, intent: ev.intent || null });
@@ -68,6 +73,8 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
       push({ role: 'assistant', system: true, text: `${r.message} Номер обращения: **${r.ticket_id}**.` });
     } catch (e) {
       push({ role: 'assistant', error: true, text: `Не удалось передать оператору: ${e.message}` });
+    } finally {
+      setHandingOff(false);
     }
   };
 
@@ -75,6 +82,7 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
     const text = (raw !== undefined ? raw : input).trim();
     if (!text || busy) return;
     setInput('');
+    setTopicsOpen(false);
     const history = messagesRef.current
       .filter((m) => !m.steps && !m.system && (m.role === 'user' || m.role === 'assistant'))
       .map((m) => ({ role: m.role, content: asHistoryText(m) }))
@@ -152,7 +160,7 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
     setTimeout(() => setCopiedId(null), 1500);
   };
 
-  const clear = () => { setMessages([]); setPersona('assistant'); setInput(''); };
+  const clear = () => { setMessages([]); setPersona('assistant'); setInput(''); setTopicsOpen(false); };
 
   return (
     <>
@@ -212,8 +220,11 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
                 {m.buttons && m.buttons.length > 0 && (
                   <div className="msg-actions-row">
                     {m.buttons.map((b, i) => (
-                      <button key={i} className={'msg-action-btn' + (i > 0 ? ' secondary' : '')}
-                        disabled={busy && b.kind !== 'link'} onClick={() => onButton(b)}>
+                      <button key={i} className="msg-action-btn"
+                        disabled={(busy && b.kind !== 'link')
+                          || (b.kind === 'handoff' && (persona === 'operator' || handingOff))}
+                        title={b.kind === 'handoff' && persona === 'operator' ? 'Вопрос уже передан оператору' : undefined}
+                        onClick={() => onButton(b)}>
                         {b.label}
                       </button>
                     ))}
@@ -237,7 +248,24 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
         <div ref={endRef} />
       </div>
 
+      {topicsOpen && messages.length > 0 && (
+        <div className="topics-panel" id="topics-panel">
+          <div className="topics-tt">Частые вопросы</div>
+          <div className="chips">
+            {SUGGESTED.map(([label, text]) => (
+              <button key={label} className="chip" disabled={busy} onClick={() => send(text)}>{label}</button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="inputbar">
+        {messages.length > 0 && (
+          <button className={'topics-btn' + (topicsOpen ? ' open' : '')} onClick={() => setTopicsOpen((v) => !v)}
+            aria-label="Частые вопросы" aria-expanded={topicsOpen} aria-controls="topics-panel">
+            <IconTopics />
+          </button>
+        )}
         <input type="text" value={input} onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && send()} placeholder="Задайте свой вопрос" />
         <button className="send-btn" disabled={!input.trim() || busy} onClick={() => send()} aria-label="Отправить">

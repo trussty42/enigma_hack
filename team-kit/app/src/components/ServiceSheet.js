@@ -1,9 +1,13 @@
-import React, { useEffect, useState } from 'react';
-import { getProfile, checkService, confirmService, phoneUrl } from '../stand';
+import React, { useCallback, useEffect, useState } from 'react';
+import { getProfile, checkService, confirmService, phoneUrl, smsSnapshot, waitSmsCode } from '../stand';
+import SmsNotice from './SmsNotice';
 
 // Подтверждение действия с услугой: цена и условия → нажатие абонента → SMS-код → готово.
 // Это единственное место, где приложение меняет услуги на стенде. Агент сюда не ходит:
 // он только присылает кнопку { kind: 'service', service_id, action }.
+// Стенд считает подозрительным подтверждение быстрее, чем человек успел бы ввести код
+const MIN_CONFIRM_MS = 3000;
+
 export default function ServiceSheet({ button, onDone, onClose }) {
   const [step, setStep] = useState('loading'); // loading | confirm | sending | code | confirming
   const [item, setItem] = useState(null);
@@ -11,6 +15,10 @@ export default function ServiceSheet({ button, onDone, onClose }) {
   const [query, setQuery] = useState(null);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState(0);        // номер показа уведомления «пришло SMS» (0 — скрыто)
+  const [smsCode, setSmsCode] = useState(null);   // код для уведомления — человек сам копирует и вставляет
+  const [ready, setReady] = useState(false);      // «Подтвердить» — не раньше, чем человек успел бы ввести код
+  const hideNotice = useCallback(() => setNotice(0), []);
 
   useEffect(() => {
     getProfile()
@@ -32,11 +40,17 @@ export default function ServiceSheet({ button, onDone, onClose }) {
   const send = async () => {
     setError('');
     setStep('sending');
+    const before = await smsSnapshot().catch(() => null);
     try {
       const r = await checkService(item.id, action);
       setQuery(r);
       setCode('');
+      setSmsCode(null);
+      setReady(false);
+      setTimeout(() => setReady(true), MIN_CONFIRM_MS);
       setStep('code');
+      // Одно уведомление: сразу с кодом. Код не пришёл — то же уведомление ведёт на телефон абонента
+      waitSmsCode(before).then((c) => { setSmsCode(c); setNotice(Date.now()); });
     } catch (e) {
       const extra = e.body && e.body.required_rub ? ` Нужно ${e.body.required_rub} ₽, на балансе ${e.body.balance_rub} ₽.` : '';
       setError(e.message + extra);
@@ -61,6 +75,7 @@ export default function ServiceSheet({ button, onDone, onClose }) {
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
+      {notice > 0 && <SmsNotice key={notice} code={smsCode} href={phoneUrl()} onClose={hideNotice} />}
       <div className="sheet" onClick={(e) => e.stopPropagation()}>
         {step === 'loading' && <div className="typing"><span /><span /><span /></div>}
 
@@ -95,10 +110,10 @@ export default function ServiceSheet({ button, onDone, onClose }) {
             </div>
             <input className="code-input" value={code} autoFocus inputMode="numeric" maxLength={6}
               placeholder="••••••" onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-              onKeyDown={(e) => e.key === 'Enter' && code.length === 6 && confirm()} />
+              onKeyDown={(e) => e.key === 'Enter' && code.length === 6 && ready && confirm()} />
             {error && <div className="form-err">{error}</div>}
             <div className="sheet-btns">
-              <button className="btn-fill" disabled={code.length !== 6 || step === 'confirming'} onClick={confirm}>
+              <button className="btn-fill" disabled={code.length !== 6 || step === 'confirming' || !ready} onClick={confirm}>
                 {step === 'confirming' ? 'Проверяем…' : 'Подтвердить'}
               </button>
               <button className="btn-ghost" onClick={onClose}>Отмена</button>

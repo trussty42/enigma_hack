@@ -129,4 +129,36 @@ export function withToken(url) {
 }
 
 // «Телефон абонента» со входящими SMS — открывается человеком в отдельном окне.
+// Входящие SMS абонента — «телефон» человека. Читает ТОЛЬКО приложение, чтобы показать уведомление с кодом,
+// как это делает настоящий телефон; код человек сам копирует и вводит. Агент /sms не вызывает никогда.
+export const getSms = () => call('/sms');
+
+// Ответ /sms в openapi не описан — разбираем мягко: список сообщений или объект со списком
+const smsList = (data) => {
+  const list = Array.isArray(data) ? data
+    : (data && (data.messages || data.sms || data.items || data.results || data.inbox)) || [];
+  return Array.isArray(list) ? list : [];
+};
+const smsText = (m) => (typeof m === 'string' ? m : String((m && (m.text || m.body || m.message || m.content)) || ''));
+const codeIn = (text) => (String(text).match(/(?<!\d)\d{6}(?!\d)/) || [])[0] || null;
+
+// Снимок входящих до запроса кода — чтобы потом взять именно новое сообщение
+export const smsSnapshot = async () => new Set(smsList(await getSms()).map((m) => JSON.stringify(m)));
+
+// Ждём новое SMS с шестизначным кодом (несколько попыток), иначе null — тогда уведомление ведёт на телефон абонента
+export async function waitSmsCode(before, { tries = 12, delay = 400 } = {}) {
+  if (!before) return null;      // без снимка «до» не отличить новый код от старого — код не показываем
+  for (let i = 0; i < tries; i++) {
+    await new Promise((r) => setTimeout(r, delay));
+    try {
+      const fresh = smsList(await getSms()).filter((m) => !before.has(JSON.stringify(m)));
+      const code = fresh.map((m) => codeIn(smsText(m))).filter(Boolean).pop();
+      if (code) return code;
+    } catch (e) {
+      return null;
+    }
+  }
+  return null;
+}
+
 export const phoneUrl = () => `${STAND_URL}/phone#token=${encodeURIComponent(getToken() || '')}`;

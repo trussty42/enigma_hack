@@ -39,15 +39,16 @@ def replay_cooling(path, monkeypatch, tmp_path):
     assert events[0]["type"] == "status"
     reply = events[-1]
     assert "охлаждения" in reply["text"]
-    button, = reply["buttons"]
+    button = reply["buttons"][0]
     if saved["profile"].get("cooling"):
         assert button == {"kind": "link", "label": "Пройти проверку", "url": "https://snapshot.invalid/check"}
     elif button["kind"] == "link":
         assert button["label"] == "Пройти проверку"
         assert any(button["url"] in a["text"] for a in saved["kb"][query])
     else:
-        # Стенд SMS с капчей не присылает (проверено вручную): ссылки нет — честно зовём оператора, SMS не обещаем
-        assert button["kind"] == "handoff" and "оператор" in reply["text"] and "SMS" not in reply["text"]
+        # Ссылки нет: кнопка «Пройти проверку» ведёт к инструкции, рядом — оператор; SMS в первом ответе не обещаем
+        assert button == {"kind": "reply", "label": "Пройти проверку", "text": "Как пройти проверку (капчу)?"}
+        assert reply["buttons"][1]["kind"] == "handoff" and "оператор" in reply["text"] and "SMS" not in reply["text"]
         assert any(re.search(r"смс|\bsms", a["text"], re.I) for a in saved["kb"][query])
 
 

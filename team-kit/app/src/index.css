@@ -238,12 +238,6 @@ button { font-family: inherit; }
 .intent-chip.out { align-self: flex-end; }   /* под сообщением абонента (справа) */
 .intent-chip.in { align-self: flex-start; }
 
-.msg-action-btn {
-  display: inline-block; margin-top: 10px; padding: 9px 18px; border-radius: 9px;
-  background: var(--orange); color: #fff; font-size: 14px; font-weight: 600;
-  text-decoration: none; cursor: pointer;
-}
-
 .msg-actions { display: flex; gap: 4px; margin: -4px 0 12px; align-self: flex-start; }
 .msg-action {
   display: flex; align-items: center; gap: 4px; background: none; border: none; cursor: pointer;
@@ -282,6 +276,13 @@ button { font-family: inherit; }
 .send-btn { flex: 0 0 auto; width: 44px; height: 44px; border-radius: 12px; border: none; background: var(--orange); color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .send-btn:disabled { background: var(--track); cursor: default; }
 .send-btn svg { width: 20px; height: 20px; }
+.topics-btn { flex: 0 0 auto; width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--track); background: var(--inner); color: var(--muted); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.topics-btn.open { border-color: var(--orange); color: var(--orange); }
+.topics-btn svg { width: 20px; height: 20px; }
+.topics-panel { flex: 0 0 auto; border-top: 1px solid var(--line); padding: 10px 14px 4px; max-height: 40%; overflow-y: auto; }
+.topics-tt { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.topics-panel .chips { justify-content: flex-start; }
+.chip:disabled { opacity: .5; cursor: default; }
 
 /* --- Диагностика «не работает интернет»: шаги + песочные часы --- */
 .diag-steps { background: var(--inner); border: 1px solid var(--track); border-radius: 14px; padding: 12px 14px; margin: 4px 0 8px; max-width: 80%; }
@@ -292,8 +293,9 @@ button { font-family: inherit; }
 @keyframes hourglass-spin { 0% { transform: rotate(0deg); } 50% { transform: rotate(180deg); } 100% { transform: rotate(180deg); } }
 
 /* --- Кнопки действий под сообщением ассистента --- */
-.msg-action-btn { display: inline-block; margin-top: 8px; padding: 9px 14px; border-radius: 10px; background: var(--orange); color: #fff !important; border: none; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
-.msg-action-btn.secondary { background: var(--inner); border: 1px solid var(--orange); color: var(--orange) !important; }
+/* Кнопки в ответе — все в одном стиле: ни одна не выглядит «уже выбранной» */
+.msg-action-btn { display: inline-block; margin-top: 8px; padding: 9px 14px; border-radius: 10px; background: var(--inner); border: 1px solid var(--orange); color: var(--orange) !important; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; transition: background .15s, color .15s; }
+.msg-action-btn:not(:disabled):hover, .msg-action-btn:not(:disabled):active { background: var(--orange); color: #fff !important; }
 .msg-actions-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .diag-sms-hint { margin-top: 6px; font-size: 12px; color: var(--muted); }
 
@@ -334,3 +336,19 @@ button { font-family: inherit; }
 
 .presets { display: flex; gap: 8px; flex-wrap: wrap; }
 .presets .btn-ghost { flex: 1; padding: 9px 6px; font-size: 14px; }
+
+/* --- Уведомление «пришло SMS» сверху экрана (как пуш на телефоне) --- */
+.sms-notice {
+  position: absolute; top: 10px; left: 10px; right: 10px; z-index: 30;
+  display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px;
+  background: rgba(44, 44, 46, .96); border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  color: #fff; text-decoration: none; cursor: pointer; animation: sms-in .35s ease-out;
+}
+.sms-notice-ic { flex: 0 0 auto; width: 36px; height: 36px; border-radius: 9px; background: #34c759; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 800; }
+.sms-notice-body { flex: 1; min-width: 0; }
+.sms-notice-top { display: flex; justify-content: space-between; font-size: 11px; color: #aeaeb2; text-transform: uppercase; letter-spacing: .3px; }
+.sms-notice-tt { font-size: 14px; font-weight: 600; margin-top: 2px; }
+.sms-notice-tx { font-size: 13px; color: #e5e5ea; margin-top: 1px; }
+button.sms-notice { border: none; font: inherit; text-align: left; width: auto; }
+.sms-notice-code { font-size: 15px; letter-spacing: 1px; color: #fff; }
+@keyframes sms-in { from { transform: translateY(-120%); opacity: 0; } to { transform: none; opacity: 1; } }
