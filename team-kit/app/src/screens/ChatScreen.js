@@ -6,7 +6,16 @@ import Hourglass from '../components/Hourglass';
 import ServiceSheet from '../components/ServiceSheet';
 import TopUpSheet from '../components/TopUpSheet';
 
-const SUGGESTED = ['Не работает интернет', 'Почему списались деньги?', 'Сколько у меня осталось ГБ?'];
+// Частые темы на пустом экране чата: [надпись, что отправить агенту]
+const SUGGESTED = [
+  ['Баланс и остатки', 'Сколько у меня денег и гигабайт?'],
+  ['Не работает интернет', 'Не работает интернет'],
+  ['Почему списали деньги?', 'Почему списали деньги?'],
+  ['Сколько пополнить?', 'Сколько нужно пополнить, чтобы хватило?'],
+  ['Мой тариф', 'Какой у меня тариф?'],
+  ['Роуминг', 'Как работает роуминг?'],
+  ['Нет моего вопроса', 'Нет моего вопроса'],
+];
 const now = () => new Date().toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
 let seq = 0;
 const nid = () => `${Date.now()}-${seq++}`;
@@ -168,7 +177,7 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
               <div className="chat-empty-sub">Опишите проблему со связью, интернетом или списанием — разберёмся вместе</div>
             </div>
             <div className="chips">
-              {SUGGESTED.map((s) => <button key={s} className="chip" onClick={() => send(s)}>{s}</button>)}
+              {SUGGESTED.map(([label, text]) => <button key={label} className="chip" onClick={() => send(text)}>{label}</button>)}
             </div>
           </div>
         )}

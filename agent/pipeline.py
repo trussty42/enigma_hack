@@ -25,9 +25,12 @@ from . import phrase as phrasing
 from .llm import track_usage
 from .classify import classify_text
 from .contracts import Answer, Classification, Context, GuardVerdict, Intent, Route, Topic
-from .rules.account import info_card
+from .rules.account import info_card, topup_advice
+from .rules.roaming import KB_QUERY as ROAMING_KB_QUERY, roaming_answer
 from .rules.charges import explain_charges
-from .rules.services import classify_service, service_action
+from .rules.services import classify_service, find_mentioned, service_action, service_info
+from .rules import support
+from .classify import VAGUE, norm
 from .rules.internet import APN_ADVICE, KB_QUERIES, InternetGuidance, add_guidance, diagnose_internet
 from .stand import StandClient, StandError
 
@@ -36,11 +39,21 @@ log = logging.getLogger("agent.pipeline")
 Step = Callable[[str], Awaitable[None]]   # await step("Проверяю баланс…") — показать шаг абоненту
 
 FIRST_STATUS = "Смотрю ваш вопрос…"
+# «Медленный интернет», когда по регламенту всё в норме (причина 8)
+SLOW_ADVICE = ("По данным профиля ограничений не видно: пакет не исчерпан, баланс в порядке. Скорость зависит от "
+               "покрытия в месте, где вы находитесь: перезагрузите телефон или включите и выключите авиарежим. "
+               "Если не поможет — проверьте точку доступа (APN) в настройках мобильной сети.")
 TOP_TOPICS = [
+    ("Баланс и остатки", "Сколько у меня денег и гигабайт?"),
     ("Не работает интернет", "Не работает интернет"),
     ("Почему списали деньги?", "Почему списали деньги?"),
-    ("Баланс и остатки", "Сколько у меня денег и гигабайт?"),
+    ("Сколько пополнить?", "Сколько нужно пополнить, чтобы хватило?"),
+    ("Мой тариф", "Какой у меня тариф?"),
+    ("Роуминг", "Как работает роуминг?"),
+    ("Нет моего вопроса", "Нет моего вопроса"),
 ]
+# Кнопка «Нет моего вопроса» и её синонимы: просим описать своими словами, оператор — под рукой
+OTHER_QUESTION = {"нет моего вопроса", "нет нужного вопроса", "другой вопрос", "моего вопроса нет", "у меня другой вопрос"}
 
 
 REFUND = re.compile(r"верн\w*|возврат\w*")
@@ -62,13 +75,19 @@ def guard(ctx: Context) -> GuardVerdict:
 
 
 def after_apn(ctx: Context) -> bool:
-    return (ctx.text.casefold().strip().rstrip(".!?") in {"не помогло", "всё равно не работает"}
-            and bool(ctx.history) and ctx.history[-1].role == "assistant"
-            and ctx.history[-1].content.startswith(APN_ADVICE))
+    """«Не помогло» после совета про APN. Модель могла переписать совет, поэтому ищем APN, а не точный текст."""
+    last = ctx.history[-1].content.casefold() if ctx.history and ctx.history[-1].role == "assistant" else ""
+    return (ctx.text.casefold().strip().rstrip(".!?") in {"не помогло", "всё равно не работает", "все равно не работает"}
+            and ("apn" in last or "точк" in last))
+
+
+def last_user(ctx: Context) -> str:
+    return next((m.content for m in reversed(ctx.history) if m.role == "user"), "")
 
 
 async def classify(ctx: Context, cleaned_text: str, step: Step | None = None,
-                   meta: dict[str, Any] | None = None) -> Classification:
+                   meta: dict[str, Any] | None = None,
+                   profile_task: "asyncio.Task[dict[str, Any]] | None" = None) -> Classification:
     """До подключения классификатора узнаём команду с кнопки в чате."""
     text = cleaned_text.casefold().strip().rstrip(".!?")
     if text in {"верните деньги", "верните ошибочный платёж", "верните ошибочный платеж",
@@ -78,6 +97,13 @@ async def classify(ctx: Context, cleaned_text: str, step: Step | None = None,
     if text in {"почему списали деньги", "почему списались деньги", "за что списали деньги",
                 "почему у меня списали деньги", "какая завтра погода и почему у меня списали деньги"}:
         return Classification(topic=Topic.MOTIV, intents=[Intent.DISPUTE_CHARGE], confidence=1.0)
+    # Ответ на уточнение «что именно не работает» (кнопки после «нет связи»)
+    last = ctx.history[-1].content if ctx.history and ctx.history[-1].role == "assistant" else ""
+    if text in support.CALLS_OPTIONS and support.CALLS_ASK in last:
+        return Classification(topic=Topic.MOTIV, intents=[Intent.NO_CONNECTION], confidence=1.0,
+                              entities={"call_detail": support.CALLS_OPTIONS[text]})
+    if text in OTHER_QUESTION:
+        return Classification(topic=Topic.MOTIV, intents=[Intent.OTHER], confidence=1.0, entities={"other_question": True})
     service = classify_service(text)
     if service:
         return service
@@ -87,6 +113,19 @@ async def classify(ctx: Context, cleaned_text: str, step: Step | None = None,
         return Classification(topic=Topic.MOTIV, intents=[Intent.INTERNET_DOWN], confidence=1.0)
     # Свободный текст: ключевые слова (agent/classify.py). Услуги («подключи …») распознаны выше.
     cls = classify_text(cleaned_text)
+    # «Оператор» второй раз подряд без сути — настаивает: передаём
+    if cls.entities.get("vague") and re.search(r"оператор|специалист|человек|сотрудник", text) \
+            and VAGUE.match(norm(last_user(ctx))):
+        return Classification(topic=Topic.MOTIV, intents=[Intent.OTHER], confidence=0.9, entities={"operator": True})
+    # Не узнали, но в вопросе названа услуга из каталога абонента («что такое мелодия вместо гудка»)
+    if cls.topic in (Topic.UNCLEAR, Topic.OFFTOPIC) and not cls.entities.get("vague") and profile_task is not None:
+        try:
+            item = find_mentioned(await asyncio.shield(profile_task), cleaned_text)
+        except Exception:  # noqa: BLE001 — профиль недоступен: идём дальше без каталога
+            item = None
+        if item:
+            return Classification(topic=Topic.MOTIV, intents=[Intent.ENABLE_SERVICE], confidence=0.8,
+                                  entities={"service_info": item["id"]})
     # Не узнали — вторая ступень, модель (agent/classify_llm.py): «скок бабок на балике», «а в Турции?»
     if classify_llm.should_try(cls, cleaned_text):
         if step:
@@ -114,6 +153,12 @@ async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str
     """ЗАГЛУШКА (Дмитрий, Данил): ответы по маршруту. Обработчики намерений подключаются сюда."""
     if rt is Route.BOUNDARY:
         return Answer(route=rt, template_text="Я помогаю с услугами Мотива. Могу подсказать по тарифу, связи или списаниям.")
+    if rt is Route.CLARIFY and cls.entities.get("vague") and re.search(r"оператор|специалист|человек|сотрудник",
+                                                                       ctx.text.casefold()):
+        return Answer(route=rt, template_text="Подскажите, с каким вопросом, — так оператор поможет быстрее. "
+                                              "Или выберите тему:",
+                      buttons=[ev.reply_button(label, text) for label, text in TOP_TOPICS[:-1]]
+                      + [ev.handoff_button(f"Абонент просит специалиста. Сообщение: {ctx.text[:300]}", "Позвать оператора")])
     if rt is Route.CLARIFY:
         return Answer(
             route=rt,
@@ -121,19 +166,62 @@ async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str
             buttons=[ev.reply_button(label, text) for label, text in TOP_TOPICS],
         )
     intent = cls.intents[0] if cls.intents else Intent.OTHER
+    if cls.entities.get("other_question") is True:
+        return Answer(route=Route.CLARIFY, intent=intent,
+                      template_text="Напишите вопрос своими словами — постараюсь помочь. Если не получится, передам его оператору.",
+                      buttons=[ev.handoff_button("Абонент не нашёл свой вопрос в списке тем.", "Сразу к оператору")])
+    if rt is Route.SOLVE and cls.entities.get("my_number") is True:
+        owner = profile.get("owner") if isinstance(profile.get("owner"), dict) else {}
+        digits = re.sub(r"\D", "", str(owner.get("msisdn") or ctx.subscriber or ""))[-10:]
+        if len(digits) == 10:
+            number = f"+7 {digits[:3]} {digits[3:6]}-{digits[6:8]}-{digits[8:]}"
+            return Answer(route=Route.CLARIFY, intent=intent, template_text=f"Ваш номер: {number}.")
+    if rt is Route.SOLVE and cls.entities.get("service_info"):
+        item = next((s for s in profile.get("available_services") or []
+                     if isinstance(s, dict) and s.get("id") == cls.entities["service_info"]), None)
+        if item:
+            return service_info(profile, item)
+    if cls.entities.get("operator_topic"):
+        return support.operator_topic(profile, ctx.text, cls.entities["operator_topic"])
+    if rt is Route.SOLVE and (intent is Intent.NO_CONNECTION or intent in support.HANDLERS):
+        await step("Ищу ответ в базе знаний…")
+        try:
+            articles = await stand.kb_search(ctx.token, support.KB_QUERIES[intent])
+        except StandError:
+            articles = []
+        if intent is Intent.NO_CONNECTION:
+            question = last_user(ctx) if cls.entities.get("call_detail") else ctx.text
+            return support.no_connection(profile, question or ctx.text, articles, cls.entities.get("call_detail"))
+        return support.HANDLERS[intent](profile, ctx.text, articles)
+    if rt is Route.SOLVE and intent is Intent.ROAMING:
+        await step("Ищу условия роуминга в базе знаний…")
+        try:
+            articles = await stand.kb_search(ctx.token, ROAMING_KB_QUERY)
+        except StandError:
+            articles = []
+        problem = any(i in cls.intents for i in (Intent.INTERNET_DOWN, Intent.SLOW_INTERNET, Intent.NO_CONNECTION))
+        return roaming_answer(profile, articles, problem)
     if rt is Route.HANDOFF and cls.entities.get("operator") is True:
         return Answer(route=Route.HANDOFF, intent=intent, template_text="Передаю диалог оператору.",
-                      handoff={"summary": f"Абонент просит оператора. Сообщение: {ctx.text[:500]}",
+                      handoff={"summary": support.summary(profile, ctx.text, "Абонент просит оператора"),
                                "question": ctx.text[:2000], "intent": intent.value, "checked": []})
     if rt is Route.SOLVE and intent in (Intent.ENABLE_SERVICE, Intent.DISABLE_SERVICE):
         return service_action(profile, intent, cls.entities.get("service_name", ""))
     if intent is Intent.DISPUTE_CHARGE and rt in (Route.SOLVE, Route.HANDOFF):
         return explain_charges(profile, ctx.text, refund=cls.entities.get("refund") is True)
+    if rt is Route.SOLVE and intent is Intent.CHECK_BALANCE and cls.entities.get("topup") is True:
+        answer = topup_advice(profile)
+        if answer:
+            return answer
     if rt is Route.SOLVE and intent in ACCOUNT_QUESTIONS.values():
         return info_card(profile, intent)
-    if intent is Intent.INTERNET_DOWN and rt is Route.SOLVE:
+    if intent in (Intent.INTERNET_DOWN, Intent.SLOW_INTERNET) and rt is Route.SOLVE:
         await step("Проверяю остатки и списание абонплаты…")
         answer = diagnose_internet(profile)
+        if intent is Intent.SLOW_INTERNET:
+            answer.intent = intent
+            if isinstance(answer, InternetGuidance) and answer.topic == "apn":
+                answer.template_text = SLOW_ADVICE
         if isinstance(answer, InternetGuidance):
             if answer.topic == "apn" and after_apn(ctx):
                 summary = (f"Не работает мобильный интернет. Баланс {ev.rub(answer.facts_used['balance'])}, "
@@ -150,8 +238,8 @@ async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str
         return answer
     await step("Готовлю ответ…")
     return Answer(route=Route.SOLVE, intent=intent,
-                  template_text="Этот вопрос я пока не умею решать сам. Могу передать его оператору.",
-                  buttons=[ev.handoff_button(f"Вопрос абонента: {ctx.text[:500]}")])
+                  template_text="С этим вопросом лучше поможет оператор — передам ему ваш вопрос и данные номера.",
+                  buttons=[ev.handoff_button(support.summary(profile, ctx.text))])
 
 
 async def phrase(ctx: Context, answer: Answer, meta: dict[str, Any] | None = None) -> str:
@@ -193,7 +281,7 @@ async def run(ctx: Context, stand: StandClient, meta: dict[str, Any]) -> AsyncIt
                 await queue.put(ev.message(verdict.reply or "С этим я помочь не могу. Спросите меня о тарифе, связи или списаниях."))
                 return
 
-            cls = await classify(ctx, verdict.cleaned_text or ctx.text, step, meta)
+            cls = await classify(ctx, verdict.cleaned_text or ctx.text, step, meta, profile_task)
             rt = route(cls)
             meta.update(topic=cls.topic.value, intents=[i.value for i in cls.intents], route=rt.value,
                         stage=cls.stage, confidence=cls.confidence)

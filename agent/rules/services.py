@@ -94,3 +94,44 @@ def service_action(profile, intent, name):
             return reply(text + f" Для подключения пополните баланс минимум на {events.rub(amount)}.",
                          [events.topup_button(amount)], facts=facts)
     return reply(text, [events.service_button(f"{verb} «{title}»", item["id"], action, catalog)], facts=facts)
+
+
+GENERIC_WORDS = {"услуга", "услуги", "пакет", "пакета", "контент", "подписка", "мобильный", "интернет", "интернета", "тариф"}
+
+
+def find_mentioned(profile, text):
+    """Услуга из каталога абонента, названная в вопросе («что такое мелодия вместо гудка»). Одна — или None.
+    Совпадение по началам значимых слов названия (5 букв), общие слова («пакет», «интернет») не в счёт."""
+    words = normalize(text).split()
+    stems = {w[:5] for w in words if len(w) >= 4}
+    found = []
+    for item in profile.get("available_services") or []:
+        if not isinstance(item, dict) or type(item.get("id")) is not int or not isinstance(item.get("name"), str):
+            continue
+        name = [w for w in normalize(item["name"]).split() if len(w) >= 4 and w not in GENERIC_WORDS]
+        if name and all(w[:5] in stems for w in name):
+            found.append(item)
+    return found[0] if len(found) == 1 else None
+
+
+def service_info(profile, item):
+    """Цена, условия и состояние услуги из каталога; кнопка — подключить или отключить, если можно самому."""
+    catalog = [s for s in profile.get("available_services") or [] if isinstance(s, dict)]
+    title = item["name"]
+    price = total([item], "price_rub")
+    parts = [f"«{title}»"]
+    if price is not None:
+        parts.append(f"стоимость — {events.rub(price)} {item.get('period') or ''}".strip() if price else "бесплатно")
+    text = ": ".join(parts) + "."
+    if item.get("conditions"):
+        text += f" {item['conditions']}"
+    active = item.get("is_active")
+    text += " Сейчас услуга подключена." if active is True else " Сейчас услуга не подключена." if active is False else ""
+    buttons = []
+    if active is not True and item.get("can_activate") is True:
+        buttons.append(events.service_button(f"Подключить «{title}»", item["id"], "activate", catalog))
+    elif active is not False and item.get("can_deactivate") is True:
+        buttons.append(events.service_button(f"Отключить «{title}»", item["id"], "deactivate", catalog))
+    facts = {"name": title, "price": price, "period": item.get("period"), "conditions": item.get("conditions")}
+    return Answer(route=Route.SOLVE, intent=Intent.ENABLE_SERVICE, template_text=text, buttons=buttons,
+                  facts_used={k: v for k, v in facts.items() if v is not None})

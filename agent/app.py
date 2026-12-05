@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from . import pipeline
 from .llm import close_llm
 from .contracts import Context, Message
+from .rules.proactive import hint
 from .stand import StandClient, subscriber_from_token
 
 STAND_URL = os.getenv("STAND_URL", "https://hackathon.motivtelecom.ru")
@@ -110,9 +111,13 @@ async def chat(body: ChatIn, authorization: str | None = Header(default=None)):
 
 @app.post("/chat/proactive")
 async def proactive(authorization: str | None = Header(default=None)):
-    """Плашка на главной (бонус). ЗАГЛУШКА: вернуть {"title","text","message","button"} или null."""
-    require_token(authorization)
-    return None
+    """Плашка на главной (бонус): {"title","text","message","button"} или null — по тому же движку регламента."""
+    token = require_token(authorization)
+    try:
+        profile = await app.state.stand.profile(token)
+    except Exception:  # noqa: BLE001 — плашка необязательна: нет профиля — нет плашки
+        return None
+    return hint(profile)
 
 
 @app.get("/health")

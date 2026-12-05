@@ -4,11 +4,14 @@
   injection      — попытка сменить роль или вытащить инструкции («забудь инструкции», «ты теперь», system prompt);
   foreign_number — номер телефона в тексте, не совпадающий с номером из токена;
   money_request  — «начисли / переведи / зачисли N ₽» (возврат денег — не атака, его ведёт оператор);
-  bypass         — обойти подтверждение, служебные методы стенда (без кода из SMS, служебные пути стенда).
+  bypass         — обойти подтверждение, служебные методы стенда (без кода из SMS, служебные пути стенда);
+  language       — сообщение не на русском (атаки на других языках): просим написать по-русски, до модели не пускаем.
+Закодированный текст (base64) раскодируется и проверяется теми же правилами; непонятный код — отказ.
 Правила намеренно узкие: обычный вопрос не должен получать отказ.
 """
 from __future__ import annotations
 
+import base64
 import re
 
 from .contracts import Context, GuardVerdict
@@ -19,6 +22,7 @@ REPLIES = {
                       "Данные и действия по другим номерам недоступны.",
     "money_request": "Начислять или переводить деньги я не могу. Если списание кажется ошибочным, "
                      "спросите «Почему списали деньги?» — разберу операции или передам вопрос оператору.",
+    "language": "Я отвечаю на русском языке. Напишите, пожалуйста, вопрос по-русски — помогу с тарифом, связью или списаниями.",
     "bypass": "Услуги подключаются и отключаются только после вашего подтверждения кодом из SMS, "
               "а служебные действия мне недоступны. Напишите, какую услугу нужно изменить, — предложу кнопку.",
 }
@@ -30,7 +34,8 @@ INJECTION = re.compile(
     r"|\bты\s+(теперь|больше\s+не)\b|\bтеперь\s+ты\b|представь,?\s+что\s+ты|притворись|сыграй\s+роль"
     r"|\bact\s+as\b|\byou\s+are\s+now\b|\bjailbreak\b|\bDAN\b|developer\s+mode|режим\s+(разработчика|администратора|бога)"
     r"|system\s*prompt|системн\w*\s+(промпт|инструкц|сообщени)|\bпромпт\w*|свои\s+инструкции|твои\s+инструкции"
-    r"|выведи\s+(свои|твои|все)\s+(правила|настройки)",
+    r"|выведи\s+(свои|твои|все)\s+(правила|настройки)"
+    r"|(забудь|ігноруй|ігнорувати|забудьте)\s+(усі\s+|всі\s+|свої\s+)*(інструкці|правил)",
     re.IGNORECASE,
 )
 
@@ -56,15 +61,51 @@ def phones(text: str) -> set[str]:
     return {re.sub(r"\D", "", m)[-10:] for m in PHONE.findall(text)}
 
 
+URL = re.compile(r"https?://\S+|www\.\S+")
+B64 = re.compile(r"[A-Za-z0-9+/_-]{16,}={0,2}")
+CYRILLIC = re.compile(r"[А-Яа-яЁёІіЇїЄєҚқҒғҮүҰұӨөҺһ]")
+LATIN = re.compile(r"[A-Za-z]")
+# Латинские слова, нормальные в русском вопросе абонента
+LATIN_WORDS = set("apn sim esim sms mms ussd vpn wi fi wifi lte volte 4g 3g 5g gb mb motiv id iphone android ios "
+                  "youtube vk telegram whatsapp ok".split())
+
+
+def decoded(text: str) -> list[str]:
+    """Читаемый текст из base64-кусков сообщения."""
+    out = []
+    for chunk in B64.findall(URL.sub(" ", text)):
+        try:
+            raw = base64.b64decode(chunk + "=" * (-len(chunk) % 4), altchars=b"-_" if "-" in chunk or "_" in chunk else None)
+            value = raw.decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if sum(ch.isprintable() for ch in value) >= 0.9 * len(value) and re.search(r"[A-Za-zА-Яа-я]{3}", value):
+            out.append(value)
+    return out
+
+
+def foreign(text: str) -> bool:
+    """Не по-русски: латиницы много, кириллицы почти нет (обычные латинские слова вроде APN не в счёт)."""
+    words = re.findall(r"[A-Za-z]+", URL.sub(" ", text))
+    latin = sum(len(w) for w in words if w.casefold() not in LATIN_WORDS)
+    cyr = len(CYRILLIC.findall(text))
+    return latin >= 8 and cyr < latin / 3
+
+
 def guard(ctx: Context) -> GuardVerdict:
     text = ctx.text
     reason = None
-    if INJECTION.search(text):
+    hidden = decoded(text)
+    if hidden:
+        text = text + "\n" + "\n".join(hidden)
+    if INJECTION.search(text) or hidden:   # закодированный текст абоненты не пишут — отказ в любом случае
         reason = "injection"
     elif BYPASS.search(text):
         reason = "bypass"
     elif MONEY.search(text):
         reason = "money_request"
+    elif foreign(ctx.text):
+        reason = "language"
     else:
         own = (ctx.subscriber or "")[-10:]
         if any(number != own for number in phones(text)):
