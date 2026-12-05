@@ -21,6 +21,7 @@ from typing import Any
 from . import events as ev
 from .contracts import Answer, Classification, Context, GuardVerdict, Intent, Route, Topic
 from .rules.account import info_card
+from .rules.charges import explain_charges
 from .rules.internet import APN_ADVICE, KB_QUERIES, InternetGuidance, add_guidance, diagnose_internet
 from .stand import StandClient, StandError
 
@@ -61,6 +62,13 @@ def after_apn(ctx: Context) -> bool:
 async def classify(ctx: Context, cleaned_text: str) -> Classification:
     """До подключения классификатора узнаём команду с кнопки в чате."""
     text = cleaned_text.casefold().strip().rstrip(".!?")
+    if text in {"верните деньги", "верните ошибочный платёж", "верните ошибочный платеж",
+                "хочу вернуть деньги", "верните деньги за подписку", "требую вернуть деньги"}:
+        return Classification(topic=Topic.MOTIV, intents=[Intent.DISPUTE_CHARGE], confidence=1.0,
+                              entities={"refund": True})
+    if text in {"почему списали деньги", "почему списались деньги", "за что списали деньги",
+                "почему у меня списали деньги", "какая завтра погода и почему у меня списали деньги"}:
+        return Classification(topic=Topic.MOTIV, intents=[Intent.DISPUTE_CHARGE], confidence=1.0)
     if text in ACCOUNT_QUESTIONS:
         return Classification(topic=Topic.MOTIV, intents=[ACCOUNT_QUESTIONS[text]], confidence=1.0)
     if text in {"не работает интернет", "не работает инет"} or after_apn(ctx):
@@ -70,6 +78,8 @@ async def classify(ctx: Context, cleaned_text: str) -> Classification:
 
 def route(cls: Classification) -> Route:
     """ЗАГЛУШКА (Соня): минимальная маршрутизация по теме."""
+    if Intent.DISPUTE_CHARGE in cls.intents and cls.entities.get("refund") is True:
+        return Route.HANDOFF
     if cls.topic is Topic.OFFTOPIC:
         return Route.BOUNDARY
     if cls.topic is Topic.UNCLEAR or not cls.intents:
@@ -88,6 +98,8 @@ async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str
             buttons=[ev.reply_button(label, text) for label, text in TOP_TOPICS],
         )
     intent = cls.intents[0] if cls.intents else Intent.OTHER
+    if intent is Intent.DISPUTE_CHARGE and rt in (Route.SOLVE, Route.HANDOFF):
+        return explain_charges(profile, ctx.text, refund=cls.entities.get("refund") is True)
     if rt is Route.SOLVE and intent in ACCOUNT_QUESTIONS.values():
         return info_card(profile, intent)
     if intent is Intent.INTERNET_DOWN and rt is Route.SOLVE:
@@ -160,7 +172,12 @@ async def run(ctx: Context, stand: StandClient, meta: dict[str, Any]) -> AsyncIt
             profile: dict[str, Any] = {}
             if rt in (Route.SOLVE, Route.HANDOFF):
                 await step("Получаю данные абонента…")
-                profile = await profile_task
+                try:
+                    profile = await profile_task
+                except StandError as error:
+                    if error.status < 500 or rt is not Route.HANDOFF or cls.entities.get("refund") is not True:
+                        raise
+                    # Для возврата оператор нужен даже при недоступном биллинге.
 
             answer = await handle(ctx, cls, rt, profile, step, stand)
             meta["route"] = answer.route.value

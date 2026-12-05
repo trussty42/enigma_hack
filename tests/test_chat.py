@@ -158,3 +158,58 @@ def test_account_card(tmp_path, monkeypatch, question):
                         "Минуты": "0 мин", "Сообщения": "Нет данных"}
     finally:
         tc.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("question,refund", [("Почему списались деньги?", False), ("Верните деньги", True)])
+def test_charge_explanation_and_refund(tmp_path, monkeypatch, question, refund):
+    profile = {
+        "available_services": [{"id": 2101, "name": "Мелодия", "can_deactivate": True},
+                               {"id": 2102, "name": "Подписка", "can_deactivate": False}],
+        "detalization": {
+            "categories": [{"id": 5, "name": "Межгород", "sum": 21}],
+            "operations": [
+                {"date": "2026-12-01", "type": "fee", "service_id": 2101, "price": "1.20"},
+                {"date": "2026-12-01", "type": "fee", "service_id": 2101, "price": "2.01"},
+                {"date": "2026-12-02", "type": "fee", "service_id": 2102, "price": 7},
+                {"date": "2026-12-01", "type": "call", "category_id": 5, "price": 21},
+                {"type": "sms", "price": 0, "name": "Бесплатная операция"},
+            ],
+        },
+    }
+
+    def stand(request):
+        assert request.method == "GET" and request.url.path == "/profile"
+        assert request.headers["Authorization"] == TOKEN
+        return httpx.Response(200, json=profile)
+
+    monkeypatch.setattr(app_module, "LOG_DIR", tmp_path)
+    tc = client_with_stand(stand)
+    try:
+        stream = events(tc.post("/chat", json={"message": question}, headers={"Authorization": TOKEN}))
+        last = stream[-1]
+        if refund:
+            assert last["type"] == "handoff" and last["question"] == question
+            assert not any(event.get("buttons") for event in stream)
+            text = last["summary"]
+        else:
+            assert last["type"] == "message"
+            button, = last["buttons"]
+            assert (button["kind"], button["action"], button["service_id"]) == ("service", "deactivate", 2101)
+            text = last["text"]
+        assert "01.12.2026 · Мелодия — 3,21 ₽" in text
+        assert "Межгород — 21 ₽" in text and "Бесплатная операция" not in text
+    finally:
+        tc.__exit__(None, None, None)
+
+
+def test_refund_reaches_operator_when_billing_is_down(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "LOG_DIR", tmp_path)
+    tc = client_with_stand(lambda request: httpx.Response(503, json={"message": "Нет ответа"}))
+    try:
+        stream = events(tc.post("/chat", json={"message": "Верните ошибочный платёж"},
+                                headers={"Authorization": TOKEN}))
+        assert stream[-1]["type"] == "handoff"
+        assert "Недостаточно данных" in stream[-1]["summary"]
+        assert not stream[-1].get("checked")
+    finally:
+        tc.__exit__(None, None, None)
