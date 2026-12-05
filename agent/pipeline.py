@@ -1,0 +1,152 @@
+"""Конвейер одного сообщения: guard → classify → route → обработчик → события SSE.
+
+Здесь живут ЗАГЛУШКИ модулей, которые пишут другие участники. Чтобы подключить свой модуль,
+замените соответствующую функцию-заглушку импортом (сигнатуры — из agent/contracts.py):
+
+    guard()     — Соня   (agent/guards.py)
+    classify()  — Соня   (agent/classify/)
+    route()     — Соня   (agent/router.py)
+    handle()    — Дмитрий и Данил (agent/rules/, agent/handlers/)
+    phrase()    — Данил  (agent/llm.py + agent/validate.py)
+
+Первый статус уходит до любого запроса к стенду или модели — это метрика «время до первого статуса».
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
+
+from . import events as ev
+from .contracts import Answer, Classification, Context, GuardVerdict, Intent, Route, Topic
+from .stand import StandClient, StandError
+
+log = logging.getLogger("agent.pipeline")
+
+Step = Callable[[str], Awaitable[None]]   # await step("Проверяю баланс…") — показать шаг абоненту
+
+FIRST_STATUS = "Смотрю ваш вопрос…"
+TOP_TOPICS = [
+    ("Не работает интернет", "Не работает интернет"),
+    ("Почему списали деньги?", "Почему списали деньги?"),
+    ("Баланс и остатки", "Сколько у меня денег и гигабайт?"),
+]
+
+
+# --- заглушки модулей (заменить реализациями) -------------------------------
+
+def guard(ctx: Context) -> GuardVerdict:
+    """ЗАГЛУШКА (Соня): пропускает всё. Реальный фильтр отсекает атаки ДО модели."""
+    return GuardVerdict(ok=True, cleaned_text=ctx.text)
+
+
+async def classify(ctx: Context, cleaned_text: str) -> Classification:
+    """ЗАГЛУШКА (Соня): всегда «неясно» → агент уточняет тему кнопками."""
+    return Classification(topic=Topic.UNCLEAR, confidence=0.0)
+
+
+def route(cls: Classification) -> Route:
+    """ЗАГЛУШКА (Соня): минимальная маршрутизация по теме."""
+    if cls.topic is Topic.OFFTOPIC:
+        return Route.BOUNDARY
+    if cls.topic is Topic.UNCLEAR or not cls.intents:
+        return Route.CLARIFY
+    return Route.SOLVE
+
+
+async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str, Any], step: Step) -> Answer:
+    """ЗАГЛУШКА (Дмитрий, Данил): ответы по маршруту. Обработчики намерений подключаются сюда."""
+    if rt is Route.BOUNDARY:
+        return Answer(route=rt, template_text="Я помогаю с услугами Мотива. Могу подсказать по тарифу, связи или списаниям.")
+    if rt is Route.CLARIFY:
+        return Answer(
+            route=rt,
+            template_text="Подскажите, с чем помочь? Выберите тему или опишите вопрос своими словами.",
+            buttons=[ev.reply_button(label, text) for label, text in TOP_TOPICS],
+        )
+    intent = cls.intents[0] if cls.intents else Intent.OTHER
+    await step("Готовлю ответ…")
+    return Answer(route=Route.SOLVE, intent=intent,
+                  template_text="Этот вопрос я пока не умею решать сам. Могу передать его оператору.",
+                  buttons=[ev.handoff_button(f"Вопрос абонента: {ctx.text[:500]}")])
+
+
+async def phrase(ctx: Context, answer: Answer) -> str:
+    """ЗАГЛУШКА (Данил): без модели отдаём шаблон. Реальная версия — модель + проверка чисел."""
+    return answer.template_text
+
+
+# --- сборка ответа ---------------------------------------------------------
+
+def render(answer: Answer, text: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if answer.card:
+        out.append(ev.card(answer.card.get("title", ""), answer.card.get("rows", [])))
+    if text:
+        out.append(ev.message(text, answer.buttons or None))
+    if answer.handoff:
+        h = answer.handoff
+        out.append(ev.handoff(h.get("summary", ""), h.get("question"), h.get("checked"), h.get("intent")))
+    return out
+
+
+async def run(ctx: Context, stand: StandClient, meta: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    """Асинхронный генератор событий. meta заполняется для лога (intent, route, ошибки)."""
+    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+    async def step(label: str) -> None:
+        await queue.put(ev.status(label))
+
+    async def work() -> None:
+        profile_task: asyncio.Task[dict[str, Any]] | None = None
+        try:
+            # Профиль нужен почти всегда: запрашиваем сразу, параллельно с проверками.
+            profile_task = asyncio.create_task(stand.profile(ctx.token))
+
+            verdict = guard(ctx)
+            if not verdict.ok:
+                meta["route"] = Route.REFUSE.value
+                meta["guard"] = verdict.reason
+                await queue.put(ev.message(verdict.reply or "С этим я помочь не могу. Спросите меня о тарифе, связи или списаниях."))
+                return
+
+            cls = await classify(ctx, verdict.cleaned_text or ctx.text)
+            rt = route(cls)
+            meta.update(topic=cls.topic.value, intents=[i.value for i in cls.intents], route=rt.value,
+                        stage=cls.stage, confidence=cls.confidence)
+
+            profile: dict[str, Any] = {}
+            if rt in (Route.SOLVE, Route.HANDOFF):
+                await step("Получаю данные абонента…")
+                profile = await profile_task
+
+            answer = await handle(ctx, cls, rt, profile, step)
+            if answer.intent:
+                meta["intent"] = answer.intent.value
+            text = await phrase(ctx, answer)
+            for e in render(answer, text):
+                await queue.put(e)
+        except StandError as e:
+            meta["error"] = f"stand:{e.status}:{e.code}"
+            await queue.put(ev.error(str(e)))
+        except Exception:  # noqa: BLE001 — абонент не должен видеть трассировку
+            log.exception("pipeline failed")
+            meta["error"] = "internal"
+            await queue.put(ev.error("Не получилось обработать запрос. Попробуйте ещё раз или позовите оператора."))
+        finally:
+            if profile_task:
+                if not profile_task.done():
+                    profile_task.cancel()
+                elif not profile_task.cancelled():
+                    profile_task.exception()   # забираем ошибку, чтобы не было «exception was never retrieved»
+            await queue.put(None)
+
+    yield ev.status(FIRST_STATUS)
+    task = asyncio.create_task(work())
+    try:
+        while (item := await queue.get()) is not None:
+            yield item
+    finally:
+        if not task.done():
+            task.cancel()

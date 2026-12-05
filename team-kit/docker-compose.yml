@@ -1,5 +1,5 @@
-# Запуск одной командой: cp .env.example .env  (впишите доступ команды)  &&  docker compose up --build
-# Приложение: http://localhost:3000   Пример агента: http://localhost:8000/docs
+# Запуск одной командой (из папки team-kit): cp .env.example .env  (впишите доступ команды)  &&  docker compose up --build
+# Приложение: http://localhost:3000   Агент: http://localhost:8000/docs   Прокси модели: http://localhost:8090
 services:
   app:
     build:
@@ -11,13 +11,29 @@ services:
         # Адрес агента так, как его видит БРАУЗЕР (не имя сервиса в docker-сети)
         REACT_APP_AGENT_URL: ${AGENT_PUBLIC_URL:-http://localhost:8000/chat}
     ports: ["3000:80"]
+    depends_on: [agent]
 
-  agent:   # замените своим агентом
-    build: ./agent-example
+  agent:   # агент команды (../agent); пример организаторов остался в ./agent-example
+    build: ../agent
     environment:
       STAND_URL: ${STAND_URL}
-      # Ваша модель (организаторы модель не выдают) — задаётся в .env
-      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://gpt2giga:8090/v1}
       LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_MODEL: ${LLM_MODEL:-GigaChat-2}
+      LOG_DIR: /srv/logs
+    volumes:
+      - ../logs:/srv/logs
     ports: ["8000:8000"]
+    depends_on: [gpt2giga]
+
+  gpt2giga:   # OpenAI-совместимый прокси к GigaChat (docs/BRIEFING.md, раздел 13.1)
+    build: ../infra/gpt2giga
+    environment:
+      GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS}
+      GIGACHAT_SCOPE: ${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}
+      GIGACHAT_MODEL: ${LLM_MODEL:-GigaChat-2}
+      GIGACHAT_VERIFY_SSL_CERTS: "True"
+      GIGACHAT_USE_BUNDLED_CA: "True"
+      GPT2GIGA_HOST: 0.0.0.0
+      GPT2GIGA_PORT: "8090"
+    ports: ["127.0.0.1:8090:8090"]
