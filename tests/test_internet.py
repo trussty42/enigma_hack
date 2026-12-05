@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 import unittest
-from agent.rules.internet import diagnose_internet, diagnose_empty_package
+from agent.rules.internet import diagnose_internet, diagnose_profile
 
 HERE = Path(__file__).resolve().parent
 
@@ -22,14 +22,14 @@ class InternetTests(unittest.TestCase):
 
     def test_higher_priority_conditions(self):
         self.profile["regional_restriction"] = True
-        self.assertIsNone(diagnose_empty_package(self.profile))
+        self.assertIsNone(diagnose_profile(self.profile))
         self.profile["regional_restriction"] = False
         self.profile["billing"]["services"]["ownTariffService"].append({"id": 2208})
-        self.assertIsNone(diagnose_empty_package(self.profile))
+        self.assertIsNone(diagnose_profile(self.profile))
 
     def test_topup_above_limit(self):
         self.profile["payment_limit"]["left_rub"] = "190"
-        self.assertEqual(diagnose_empty_package(self.profile).buttons[0]["kind"], "handoff")
+        self.assertEqual(diagnose_profile(self.profile).buttons[0]["kind"], "handoff")
 
     def test_exhausted_package_uses_only_available_offers(self):
         profile = json.loads((HERE / "fixtures/internet_exhausted.json").read_text())
@@ -40,4 +40,14 @@ class InternetTests(unittest.TestCase):
         profile["available_services"][1]["can_activate"] = False
         self.assertEqual([b["service_id"] for b in diagnose_internet(profile).buttons], [1249])
         profile["billing"]["resourcePack"].append({"unit_name": "Гб", "volume": "1"})
-        self.assertIsNone(diagnose_empty_package(profile))
+        self.assertEqual(diagnose_internet(profile).buttons[0]["amount"], 35.40)
+
+    def test_negative_balance(self):
+        profile = json.loads((HERE / "fixtures/internet_negative_balance.json").read_text())
+        reply = diagnose_internet(profile)
+        self.assertIn("35,40 ₽", reply.template_text)
+        self.assertEqual(reply.buttons[0]["amount"], 35.40)
+        profile["payment_limit"]["left_rub"] = "35.39"
+        self.assertEqual(diagnose_internet(profile).buttons[0]["kind"], "handoff")
+        profile["billing"]["balance"] = [{"sum": "0"}]
+        self.assertIsNone(diagnose_profile(profile))

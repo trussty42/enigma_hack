@@ -1,9 +1,11 @@
 {
   "regional_restriction": false,
   "billing": {
+    "balance": [{"sum": "-25.40"}],
     "services": {"service": [{"id": 1244}], "ownTariffService": []},
     "resourcePack": [{"unit_name": "Гб", "volume": "0"}]
   },
+  "payment_limit": {"left_rub": "15000"},
   "roaming": {"charge_date": "2026-12-12"},
   "available_services": [
     {"id": 1249, "name": "Досрочная перезагрузка тарифа", "price_rub": 300, "can_activate": true},

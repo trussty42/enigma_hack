@@ -45,6 +45,7 @@ def test_health():
 
 @pytest.mark.parametrize("fixture_name,expected_buttons", [
     ("internet_fee_unpaid.json", [("topup", 190.01)]),
+    ("internet_negative_balance.json", [("topup", 35.40)]),
     ("internet_exhausted.json", [("service", 1249), ("service", 1740)]),
 ])
 def test_internet_chat_with_local_profile(tmp_path, monkeypatch, fixture_name, expected_buttons):

@@ -13,7 +13,7 @@ def number(value):
     return result
 
 
-def diagnose_empty_package(profile):
+def diagnose_profile(profile):
     """Выдать рекомендацию только если исключены причины выше по регламенту."""
     billing = profile["billing"]
     services = billing["services"]
@@ -23,18 +23,28 @@ def diagnose_empty_package(profile):
         if int(service["id"]) in (2207, 2208) and service.get("is_blocked") not in (True, 1, "1"):
             return None
 
-    roaming = profile["roaming"]
     volumes = [number(p["volume"]) for p in billing["resourcePack"]
                if p["unit_name"].casefold() == "гб"]
-    if not volumes or any(volumes):
+    if not volumes or any(volume < 0 for volume in volumes):
         return None
 
-    if str(roaming.get("status_id")) != "3":
+    empty_package = not any(volumes)
+    if empty_package and str(profile["roaming"].get("status_id")) != "3":
         return exhausted_package(profile)
-    if not billing["balance"]:
+    if not billing.get("balance"):
         return None
     balance = sum(number(b["sum"]) for b in billing["balance"])
-    fee = number(roaming["tariff"]["constructor"]["abon"])
+    if not empty_package:
+        if balance >= 0:
+            return None
+        amount = (abs(balance) + Decimal(10)).quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+        if amount > number(profile["payment_limit"]["left_rub"]):
+            return offer_operator("Баланс отрицательный. Для пополнения недостаточно оставшегося лимита.")
+        return Answer(route=Route.SOLVE, intent=Intent.INTERNET_DOWN,
+                      template_text=f"Баланс отрицательный. Пополните баланс минимум на {events.rub(amount)}.",
+                      facts_used={"topup": amount}, buttons=[events.topup_button(amount)])
+
+    fee = number(profile["roaming"]["tariff"]["constructor"]["abon"])
     amount = max(Decimal(1), fee - balance + Decimal("0.01"))
     amount = amount.quantize(Decimal("0.01"), rounding=ROUND_CEILING)
     if amount > number(profile["payment_limit"]["left_rub"]):
@@ -78,7 +88,7 @@ def offer_operator(reason):
 
 def diagnose_internet(profile):
     try:
-        answer = diagnose_empty_package(profile)
+        answer = diagnose_profile(profile)
     except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError):
         answer = None
     return answer or offer_operator("По данным профиля не удалось подтвердить причину.")
