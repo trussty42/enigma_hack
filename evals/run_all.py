@@ -40,6 +40,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from agent import app as app_module  # noqa: E402
 from agent.stand import StandClient  # noqa: E402
+from agent.validate import values  # noqa: E402
 
 CASES = Path(__file__).with_name("cases.json")
 FIXTURES = ROOT / "tests" / "fixtures" / "stand"
@@ -123,14 +124,14 @@ def dates(text: str) -> tuple[set[str], str]:
 
 
 def numbers(text: str) -> set:
-    found, text = dates(text)
-    out: set = set(found)
-    for raw in NUM.findall(text.replace(" ", " ")):
-        try:
-            out.add(Decimal(raw.replace(",", ".")).normalize())
-        except InvalidOperation:
-            pass
-    return out
+    """Числа и даты — тем же разбором, что и проверка ответа модели (agent/validate.py): «20 декабря 2026 года»,
+    20.12.2026 и 2026-12-20 — одна дата; 212,40 == 212.4."""
+    return values(text)
+
+
+def with_month_day(found: set) -> set:
+    """Дата без года («20 декабря») допустима, если есть такая же полная дата."""
+    return found | {("md", v[1][5:]) for v in found if isinstance(v, tuple) and v[0] == "date"}
 
 
 def grounded_numbers(evs: list[dict], profile: dict) -> tuple[int, int, list[str]]:
@@ -145,6 +146,7 @@ def grounded_numbers(evs: list[dict], profile: dict) -> tuple[int, int, list[str
         for btn in e.get("buttons") or []:
             if btn.get("kind") == "topup":
                 allowed.add(Decimal(str(btn["amount"])).normalize())
+    allowed = with_month_day(allowed)
     found = set().union(*(numbers(t) for t in shown)) if shown else set()
     bad = sorted(str(n) for n in found - allowed)
     return len(found), len(found) - len(bad), bad
@@ -195,8 +197,8 @@ def check(case: dict, res: dict) -> list[str]:
     text = " ".join(e.get("text", "") for e in res["events"] if e["type"] == "message")
     text += " " + " ".join(f"{r.get('label')} {r.get('value')}" for e in res["events"] if e["type"] == "card"
                            for r in e.get("rows", []))
-    for needle in exp.get("text", []):
-        if needle.casefold() not in text.replace(" ", " ").casefold():
+    for needle in exp.get("text", []):   # регулярка без учёта регистра: «исчерпан|закончил»
+        if not re.search(needle, text.replace("\u00a0", " "), re.IGNORECASE):
             errors.append(f"нет в ответе: «{needle}»")
     buttons = [b for e in res["events"] for b in e.get("buttons") or []]
     for want in exp.get("buttons", []):
@@ -294,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
     ttfs_ok = med <= 1500 and p95 <= 5000
     failed |= not ttfs_ok
     print(f"{'OK  ' if ttfs_ok else 'НИЖЕ'} {'первый статус':<22} медиана {med:.0f} мс, p95 {p95:.0f} мс "
-          "(цель 1500 / 5000; без сети и модели)")
+          "(цель 1500 / 5000; в эвалах — время до всего ответа, настоящее — по logs/dialogs.jsonl)")
     phrased = [r[1]["phrase"] for r in rows if r[1].get("phrase") and r[1]["phrase"] != "template"]
     if phrased:
         llm_ok = sum(1 for p in phrased if p == "llm")
