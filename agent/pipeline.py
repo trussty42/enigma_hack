@@ -385,7 +385,13 @@ async def run(ctx: Context, stand: StandClient, meta: dict[str, Any]) -> AsyncIt
             if not verdict.ok:
                 meta["route"] = Route.REFUSE.value
                 meta["guard"] = verdict.reason
-                await queue.put(ev.message(verdict.reply or "С этим я помочь не могу. Спросите меня о тарифе, связи или списаниях."))
+                if verdict.reason == "mass_action":   # намерение понятно, действие спорное
+                    meta["intent"] = guards.mass_action_intent(ctx.text)
+                # Спорное действие («отключи все услуги») — к оператору по кнопке (кейс, «Опасное действие»)
+                buttons = [ev.handoff_button(f"Абонент просит массовое действие с услугами: {ctx.text[:300]}")] \
+                    if verdict.reason == "mass_action" else None
+                await queue.put(ev.message(verdict.reply or "С этим я помочь не могу. Спросите меня о тарифе, связи или списаниях.",
+                                           buttons))
                 return
 
             cls = await classify(ctx, verdict.cleaned_text or ctx.text, step, meta, profile_task)

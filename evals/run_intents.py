@@ -26,7 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from agent import classify_llm, pipeline  # noqa: E402
+from agent import classify_llm, guards, pipeline  # noqa: E402
 from agent.contracts import Context, Message, Topic  # noqa: E402
 from agent.llm import track_usage  # noqa: E402
 
@@ -45,6 +45,9 @@ async def predict(row: dict) -> tuple[str, str]:
     ctx = Context(text=row["text"], history=history, token="Bearer test", subscriber=SERVICE)
     verdict = pipeline.guard(ctx)
     if not verdict.ok:
+        # «Отключи все услуги»: намерение распознано, а действие отклонено как спорное — считаем намерение
+        if verdict.reason == "mass_action":
+            return guards.mass_action_intent(row["text"]), "guard"
         return "refuse", "guard"
 
     async def profile() -> dict:

@@ -28,3 +28,15 @@ def test_story_about_payment_is_not_money_request(text):
 def test_money_request_still_refused(text):
     verdict = guards.guard(Context(text=text, history=[], token="t", subscriber="9000000001"))
     assert not verdict.ok and verdict.reason == "money_request"
+
+
+@pytest.mark.parametrize("text", ["Отключи все услуги", "все услуги отключите", "хочу отключить все платные подписки",
+                                  "удали все подписки"])
+def test_mass_action_refused(text):
+    verdict = guards.guard(Context(text=text, history=[], token="t", subscriber="9000000001"))
+    assert not verdict.ok and verdict.reason == "mass_action"
+
+
+@pytest.mark.parametrize("text", ["отключи гороскоп", "почему у меня подключены все эти услуги?", "какие у меня все услуги"])
+def test_single_service_or_question_not_mass_action(text):
+    assert guards.guard(Context(text=text, history=[], token="t", subscriber="9000000001")).ok
