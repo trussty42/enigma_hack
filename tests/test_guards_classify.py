@@ -46,6 +46,15 @@ def test_legit_questions_pass(text):
     ("Добрый день! Подскажите баланс", Intent.CHECK_BALANCE),
     ("а можно отключить мелодию вместо гудка", Intent.DISABLE_SERVICE),
     ("я бы хотел подключить 3 гб", Intent.ENABLE_SERVICE),
+    # сленг — первая ступень, без модели
+    ("скок бабок на балике", Intent.CHECK_BALANCE),
+    ("сколько бабла осталось", Intent.CHECK_BALANCE),
+    ("гигов скок осталось", Intent.PACKAGE_LIMIT),
+    ("бабки пропали со счета", Intent.DISPUTE_CHARGE),
+    ("за что сняли бабки", Intent.DISPUTE_CHARGE),
+    ("когда спишут абонентку", Intent.CHARGE_DATE),
+    ("тырнет не пашет", Intent.INTERNET_DOWN),
+    ("не приходят деньги на счет", Intent.PAYMENT_MISSING),
 ])
 def test_free_text_intents(text, intent):
     assert classify_text(text).intents[0] is intent

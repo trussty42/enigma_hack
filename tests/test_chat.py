@@ -50,7 +50,7 @@ def test_health():
 ])
 def test_internet_chat_with_local_profile(tmp_path, monkeypatch, fixture_name, expected_buttons):
     from pathlib import Path
-    profile = json.loads((Path(__file__).parent / "fixtures" / fixture_name).read_text())
+    profile = json.loads((Path(__file__).parent / "fixtures" / fixture_name).read_text(encoding="utf-8"))
     calls = []
 
     def fixture_stand(request):
@@ -218,7 +218,7 @@ def test_refund_reaches_operator_when_billing_is_down(tmp_path, monkeypatch):
 def test_named_service_chat(tmp_path, monkeypatch):
     from pathlib import Path
     fixture = Path(__file__).parent / "fixtures/stand/9000000001.json"
-    profile = json.loads(fixture.read_text())
+    profile = json.loads(fixture.read_text(encoding="utf-8"))
     profile["billing"]["balance"] = [{"sum": "300"}]
     profile["payment_limit"] = {"left_rub": 1000}
     calls = []
