@@ -15,6 +15,15 @@ export const IconSend = (p) => (
   </svg>
 );
 
+// Частые вопросы: меню над полем ввода
+export const IconTopics = (p) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+    strokeLinecap="round" strokeLinejoin="round" {...p}>
+    <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />
+    <path d="M8 10h8M8 14h5" />
+  </svg>
+);
+
 export const IconCopy = (p) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" {...p}>
     <rect x="9" y="9" width="13" height="13" rx="2" />
