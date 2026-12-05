@@ -146,7 +146,7 @@ const codeIn = (text) => (String(text).match(/(?<!\d)\d{6}(?!\d)/) || [])[0] || 
 export const smsSnapshot = async () => new Set(smsList(await getSms()).map((m) => JSON.stringify(m)));
 
 // Ждём новое SMS с шестизначным кодом (несколько попыток), иначе null — тогда уведомление ведёт на телефон абонента
-export async function waitSmsCode(before, { tries = 8, delay = 800 } = {}) {
+export async function waitSmsCode(before, { tries = 12, delay = 400 } = {}) {
   if (!before) return null;      // без снимка «до» не отличить новый код от старого — код не показываем
   for (let i = 0; i < tries; i++) {
     await new Promise((r) => setTimeout(r, delay));

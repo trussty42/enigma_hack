@@ -49,9 +49,8 @@ export default function ServiceSheet({ button, onDone, onClose }) {
       setReady(false);
       setTimeout(() => setReady(true), MIN_CONFIRM_MS);
       setStep('code');
-      const shown = Date.now();
-      setNotice(shown);
-      waitSmsCode(before).then((c) => { if (c) { setSmsCode(c); setNotice(shown); } });
+      // Одно уведомление: сразу с кодом. Код не пришёл — то же уведомление ведёт на телефон абонента
+      waitSmsCode(before).then((c) => { setSmsCode(c); setNotice(Date.now()); });
     } catch (e) {
       const extra = e.body && e.body.required_rub ? ` Нужно ${e.body.required_rub} ₽, на балансе ${e.body.balance_rub} ₽.` : '';
       setError(e.message + extra);
