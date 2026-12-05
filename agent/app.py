@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import pipeline
+from .llm import close_llm
 from .contracts import Context, Message
 from .stand import StandClient, subscriber_from_token
 
@@ -34,6 +35,7 @@ async def lifespan(app: FastAPI):
     app.state.stand = StandClient(STAND_URL, timeout=STAND_TIMEOUT)
     yield
     await app.state.stand.aclose()
+    await close_llm()
 
 
 app = FastAPI(title="Агент поддержки Мотива", lifespan=lifespan)

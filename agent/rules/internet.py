@@ -33,10 +33,11 @@ def diagnose_profile(profile):
         elif blocked not in (True, 1, "1"):
             return None
     if active.intersection({2207, 2208}):
-        answer = guidance("cooling", "Для SIM действует период охлаждения. "
-                          "Чтобы восстановить мобильный интернет, пройдите проверку.")
+        answer = guidance("cooling", "Для SIM действует период охлаждения: мобильный интернет ограничен, "
+                          "пока не пройдена проверка (капча).")
         url = captcha_url(profile)
         if url:
+            answer.template_text += " " + COOLING_LINK_TIP
             answer.buttons = [events.link_button("Пройти проверку", url)]
         return answer
 
@@ -94,8 +95,10 @@ KB_QUERIES = {"regional": "белые списки перечень доступ
               "apn": "настройки точки доступа APN мобильный интернет"}
 
 
-COOLING_HOW = ("Ссылка на проверку (капчу) приходит в SMS от отправителя MOTIV. Откройте её через мобильную сеть: "
-               "Wi-Fi и VPN на время проверки выключите.")
+# Совет из базы знаний: проверка проходит только через мобильную сеть
+COOLING_LINK_TIP = "Пройдите её по ссылке через мобильную сеть: Wi-Fi и VPN на это время выключите."
+# Ссылки нет ни в профиле, ни в базе: SMS не обещаем (на стенде её не будет), честно зовём оператора
+COOLING_NO_LINK = "Ссылки на проверку в данных вашего номера нет — оператор поможет её пройти."
 CAPTCHA_KEYS = ("captcha", "капч", "verif", "check", "провер", "cooling", "охлажд")
 
 
@@ -129,7 +132,6 @@ def add_guidance(answer, articles):
     """Ищем инструкцию или целевую ссылку в тематическом фрагменте самой базы."""
     if answer.topic == "cooling" and any(b.get("kind") == "link" for b in answer.buttons or []):
         return   # ссылка на проверку уже взята из профиля
-    sms_captcha = False
     markers = {"regional": ("белый список", "белые списки", "доступных сервис"),
                "cooling": ("охлажден", "капч"), "apn": ("apn", "точк")}
     for article in articles:
@@ -142,8 +144,6 @@ def add_guidance(answer, articles):
                 answer.template_text += "\n" + content
                 break
         else:
-            low = content.casefold()
-            sms_captcha |= answer.topic == "cooling" and "капч" in low and bool(re.search(r"смс|\bsms", low))
             for line in content.splitlines():
                 cues = ("список", "сервис", "перечень") if answer.topic == "regional" else ("проверк", "капч")
                 if not any(cue in line.casefold() for cue in cues):
@@ -153,14 +153,16 @@ def add_guidance(answer, articles):
                 if len(urls) == 1:
                     label = "Список доступных сервисов" if answer.topic == "regional" else "Пройти проверку"
                     answer.buttons = [events.link_button(label, urls[0])]
+                    if answer.topic == "cooling":
+                        answer.template_text += " " + COOLING_LINK_TIP
                     return
     if answer.topic == "apn":
         answer.buttons = [events.reply_button("Не помогло")]
-    elif sms_captcha:
-        # База знаний подтверждает: капча приходит в SMS. Своей ссылки у агента нет — объясняем, как пройти.
-        answer.template_text += " " + COOLING_HOW
-        answer.buttons = [events.handoff_button("Период охлаждения SIM: SMS с проверкой не пришла или не открывается.",
-                                                label="SMS не пришла — позвать оператора")]
+    elif answer.topic == "cooling":
+        answer.template_text += " " + COOLING_NO_LINK
+        answer.buttons = [events.handoff_button(
+            "Не работает интернет: у SIM период охлаждения (услуга 2207/2208). Ссылки на проверку (капчу) "
+            "в профиле нет — нужна помощь с прохождением проверки.")]
     else:
         answer.template_text += " Сейчас нет подтверждённой ссылки."
         answer.buttons = [events.handoff_button(answer.template_text)]
