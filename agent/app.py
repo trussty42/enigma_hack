@@ -21,7 +21,7 @@ from . import pipeline
 from .llm import close_llm
 from .contracts import Context, Message
 from .rules.proactive import hint
-from .stand import StandClient, subscriber_from_token
+from .stand import StandClient, StandError, subscriber_from_token
 
 STAND_URL = os.getenv("STAND_URL", "https://hackathon.motivtelecom.ru")
 LOG_DIR = Path(os.getenv("LOG_DIR", "logs"))
@@ -115,8 +115,10 @@ async def proactive(authorization: str | None = Header(default=None)):
     token = require_token(authorization)
     try:
         profile = await app.state.stand.profile(token)
-    except Exception:  # noqa: BLE001 — плашка необязательна: нет профиля — нет плашки
-        return None
+    except StandError as exc:
+        if exc.status in (401, 403):   # вход устарел — приложение попросит войти заново
+            raise HTTPException(status_code=exc.status, detail="Проверьте вход в приложение") from exc
+        return None                     # плашка необязательна: стенд не ответил — плашки нет
     return hint(profile)
 
 

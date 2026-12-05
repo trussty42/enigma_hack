@@ -199,9 +199,12 @@ def offer_operator(reason):
                   buttons=[events.handoff_button(f"Не работает интернет. {reason}")])
 
 
-def diagnose_internet(profile):
+def confirmed_diagnosis(profile):
     try:
-        answer = diagnose_profile(profile)
+        return diagnose_profile(profile)
     except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError):
-        answer = None
-    return answer or offer_operator("По данным профиля не удалось подтвердить причину.")
+        return None
+
+
+def diagnose_internet(profile):
+    return confirmed_diagnosis(profile) or offer_operator("По данным профиля не удалось подтвердить причину.")
