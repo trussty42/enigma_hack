@@ -3,6 +3,7 @@
     python evals/run_all.py              # таблица по сценариям и метрики
     python evals/run_all.py -v           # плюс ответы агента по каждому сценарию
     python evals/run_all.py --strict     # код выхода 1, если метрика ниже цели (для CI)
+    LLM_PHRASE=1 LLM_BASE_URL=http://localhost:8090/v1 python evals/run_all.py   # с настоящей моделью (gpt2giga)
 
 Стенд подменён: профиль берётся из tests/fixtures/stand/<номер>.json и меняется правками сценария
 («abon», «gb», «balance», услуги), так что одна настоящая схема даёт все 8 причин регламента.
@@ -166,7 +167,7 @@ def run_case(tc: TestClient, log_dir: Path, case: dict) -> dict:
                 evs.append(json.loads(line[5:]))
     log = json.loads((log_dir / "dialogs.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     return {"events": evs, "route": log.get("route"), "intent": log.get("intent") or (log.get("intents") or [None])[0],
-            "first_ms": first_ms or 0.0, "profile": profile}
+            "first_ms": first_ms or 0.0, "profile": profile, "phrase": log.get("phrase"), "llm": log.get("llm")}
 
 
 def button_matches(expected: list, btn: dict) -> bool:
@@ -294,6 +295,18 @@ def main(argv: list[str] | None = None) -> int:
     failed |= not ttfs_ok
     print(f"{'OK  ' if ttfs_ok else 'НИЖЕ'} {'первый статус':<22} медиана {med:.0f} мс, p95 {p95:.0f} мс "
           "(цель 1500 / 5000; без сети и модели)")
+    phrased = [r[1]["phrase"] for r in rows if r[1].get("phrase") and r[1]["phrase"] != "template"]
+    if phrased:
+        llm_ok = sum(1 for p in phrased if p == "llm")
+        reasons: dict[str, int] = {}
+        for p in phrased:
+            if p != "llm":
+                key = p.split(":")[1] if ":" in p else p
+                reasons[key] = reasons.get(key, 0) + 1
+        tokens = sum((r[1].get("llm") or {}).get("total_tokens", 0) for r in rows)
+        cost = sum(Decimal((r[1].get("llm") or {}).get("cost_rub", "0")) for r in rows)
+        print(f"     модель                  {llm_ok}/{len(phrased)} ответов прошли проверку; отклонено: {reasons or '—'}; "
+              f"токенов {tokens}, {cost:.4f} ₽ на {len(rows)} сценариев")
     print(f"\nСценариев: {len(rows)}, прошли: {sum(1 for r in rows if not r[2])}")
 
     out = ROOT / "logs" / "evals.json"

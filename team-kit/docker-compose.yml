@@ -20,6 +20,11 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-http://gpt2giga:8090/v1}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-GigaChat-2}
+      LLM_PHRASE: ${LLM_PHRASE:-1}
+      LLM_PHRASE_TIMEOUT: ${LLM_PHRASE_TIMEOUT:-4}
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-4}
+      LLM_PRICE_IN_PER_1M: ${LLM_PRICE_IN_PER_1M:-0}
+      LLM_PRICE_OUT_PER_1M: ${LLM_PRICE_OUT_PER_1M:-0}
       LOG_DIR: /srv/logs
     volumes:
       - ../logs:/srv/logs
