@@ -21,6 +21,8 @@ from typing import Any
 
 from . import events as ev
 from . import guards
+from . import phrase as phrasing
+from .llm import track_usage
 from .classify import classify_text
 from .contracts import Answer, Classification, Context, GuardVerdict, Intent, Route, Topic
 from .rules.account import info_card
@@ -146,9 +148,9 @@ async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str
                   buttons=[ev.handoff_button(f"Вопрос абонента: {ctx.text[:500]}")])
 
 
-async def phrase(ctx: Context, answer: Answer) -> str:
-    """ЗАГЛУШКА (Данил): без модели отдаём шаблон. Реальная версия — модель + проверка чисел."""
-    return answer.template_text
+async def phrase(ctx: Context, answer: Answer, meta: dict[str, Any] | None = None) -> str:
+    """Модель переписывает шаблон, agent/validate.py проверяет; при любой проблеме — шаблон (agent/phrase.py)."""
+    return await phrasing.phrase(ctx, answer, meta)
 
 
 # --- сборка ответа ---------------------------------------------------------
@@ -204,7 +206,9 @@ async def run(ctx: Context, stand: StandClient, meta: dict[str, Any]) -> AsyncIt
             meta["route"] = answer.route.value
             if answer.intent:
                 meta["intent"] = answer.intent.value
-            text = await phrase(ctx, answer)
+            if phrasing.enabled() and phrasing.should_phrase(answer):
+                await step("Формулирую ответ…")
+            text = await phrase(ctx, answer, meta)
             for e in render(answer, text):
                 await queue.put(e)
         except StandError as e:
@@ -223,6 +227,7 @@ async def run(ctx: Context, stand: StandClient, meta: dict[str, Any]) -> AsyncIt
             await queue.put(None)
 
     yield ev.status(FIRST_STATUS)
+    usage = track_usage()            # токены и цена модели на это сообщение → лог диалога
     task = asyncio.create_task(work())
     try:
         while (item := await queue.get()) is not None:
@@ -230,3 +235,5 @@ async def run(ctx: Context, stand: StandClient, meta: dict[str, Any]) -> AsyncIt
     finally:
         if not task.done():
             task.cancel()
+        if usage.calls:
+            meta["llm"] = usage.as_log()
