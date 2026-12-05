@@ -22,6 +22,7 @@ from . import events as ev
 from .contracts import Answer, Classification, Context, GuardVerdict, Intent, Route, Topic
 from .rules.account import info_card
 from .rules.charges import explain_charges
+from .rules.services import classify_service, service_action
 from .rules.internet import APN_ADVICE, KB_QUERIES, InternetGuidance, add_guidance, diagnose_internet
 from .stand import StandClient, StandError
 
@@ -69,6 +70,9 @@ async def classify(ctx: Context, cleaned_text: str) -> Classification:
     if text in {"почему списали деньги", "почему списались деньги", "за что списали деньги",
                 "почему у меня списали деньги", "какая завтра погода и почему у меня списали деньги"}:
         return Classification(topic=Topic.MOTIV, intents=[Intent.DISPUTE_CHARGE], confidence=1.0)
+    service = classify_service(text)
+    if service:
+        return service
     if text in ACCOUNT_QUESTIONS:
         return Classification(topic=Topic.MOTIV, intents=[ACCOUNT_QUESTIONS[text]], confidence=1.0)
     if text in {"не работает интернет", "не работает инет"} or after_apn(ctx):
@@ -98,6 +102,8 @@ async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str
             buttons=[ev.reply_button(label, text) for label, text in TOP_TOPICS],
         )
     intent = cls.intents[0] if cls.intents else Intent.OTHER
+    if rt is Route.SOLVE and intent in (Intent.ENABLE_SERVICE, Intent.DISABLE_SERVICE):
+        return service_action(profile, intent, cls.entities.get("service_name", ""))
     if intent is Intent.DISPUTE_CHARGE and rt in (Route.SOLVE, Route.HANDOFF):
         return explain_charges(profile, ctx.text, refund=cls.entities.get("refund") is True)
     if rt is Route.SOLVE and intent in ACCOUNT_QUESTIONS.values():

@@ -1,0 +1,96 @@
+"""Подбор одной услуги из каталога текущего абонента."""
+import re
+from decimal import Decimal, ROUND_CEILING
+from difflib import SequenceMatcher
+
+from agent import events
+from agent.contracts import Answer, Classification, Intent, Route, Topic
+from agent.rules.account import total
+
+COMMAND = re.compile(
+    r"^(?:пожалуйста[, ]+)?(?:хочу |прошу )?"
+    r"(подключи(?:ть|те)?|включи(?:ть|те)?|отключи(?:ть|те)?|выключи(?:ть|те)?)"
+    r"(?:\s+|$)(.*)$"
+)
+
+
+def classify_service(text):
+    match = COMMAND.fullmatch(text)
+    if not match:
+        return None
+    verb, name = match.groups()
+    intent = Intent.ENABLE_SERVICE if verb.startswith(("под", "вк")) else Intent.DISABLE_SERVICE
+    name = re.sub(r"^(?:мне\s+)?(?:услугу\s+)?", "", name)
+    name = re.sub(r"[, ]+пожалуйста$", "", name)
+    return Classification(topic=Topic.MOTIV, intents=[intent], confidence=1.0, entities={"service_name": name})
+
+
+def normalize(text):
+    text = text.casefold().replace("ё", "е")
+    text = re.sub(r"(\d)\s*(?:гигабайт(?:а|ов)?|гб|gb)\b", r"\1 гб", text)
+    return " ".join(re.findall(r"[а-яa-z0-9]+", text))
+
+
+def service_action(profile, intent, name):
+    enable = intent is Intent.ENABLE_SERVICE
+    action, verb = ("activate", "Подключить") if enable else ("deactivate", "Отключить")
+    query = normalize(name)
+    catalog = [s for s in profile.get("available_services") or []
+               if isinstance(s, dict) and type(s.get("id")) is int and isinstance(s.get("name"), str)]
+
+    def reply(text, buttons=None, route=Route.SOLVE, facts=None):
+        return Answer(route=route, intent=intent, template_text=text, buttons=buttons or [], facts_used=facts or {})
+
+    if not query or set(query.split()) & {"все", "всё", "услуги", "услугу", "весь"}:
+        return reply("Укажите название одной услуги.", route=Route.CLARIFY)
+    exact = [s for s in catalog if normalize(s["name"]) == query]
+    matches = exact or [s for s in catalog if set(query.split()) <= set(normalize(s["name"]).split())]
+    if not matches:
+        # Опечатка даёт только варианты для уточнения. Цифры в названии пакета должны совпадать.
+        digits = re.findall(r"\d+", query)
+        matches = [s for s in catalog if digits == re.findall(r"\d+", normalize(s["name"]))
+                   and SequenceMatcher(None, query, normalize(s["name"])).ratio() >= 0.78]
+        if not matches:
+            return reply("В каталоге вашего номера такой услуги не нашлось. Уточните название.", route=Route.CLARIFY)
+        clarify = True
+    else:
+        clarify = len(matches) != 1
+    if clarify:
+        if len(exact) > 1:
+            return reply(f"В каталоге несколько услуг с названием «{matches[0]['name']}».",
+                         [events.handoff_button("Помочь выбрать услугу с совпадающим названием.")])
+        buttons = [events.reply_button(s["name"], f"{verb} {s['name']}") for s in matches[:5]]
+        return reply("Какую услугу вы имеете в виду?", buttons, Route.CLARIFY)
+
+    item, = matches
+    title = item["name"]
+    if item.get("is_active") is enable:
+        state = "уже подключена" if enable else "уже отключена"
+        return reply(f"Услуга «{title}» {state}.")
+    if item.get(f"can_{action}") is not True:
+        return reply(f"Для услуги «{title}» это действие недоступно в приложении.",
+                     [events.handoff_button(f"Абонент хочет {verb.lower()} услугу «{title}».")])
+
+    price = total([item], "price_rub")
+    if price is None or price < 0 or not item.get("conditions") or (price and not item.get("period")):
+        return reply(f"В каталоге недостаточно сведений о цене или условиях услуги «{title}».",
+                     [events.handoff_button(f"Нужно уточнить условия услуги «{title}».")])
+    rate = f"{events.rub(price)} {item['period']}" if price else "бесплатно"
+    text = f"«{title}». Стоимость услуги — {rate}. {item['conditions']}"
+    if not enable:
+        text += " Отключение бесплатно."
+    facts = {"name": title, "price": price, "period": item.get("period"), "conditions": item["conditions"]}
+    if enable and price:
+        balance = total((profile.get("billing") or {}).get("balance"), "sum")
+        if balance is None:
+            return reply(text + " Сейчас не удалось проверить баланс.", facts=facts)
+        if balance < price:
+            amount = max(Decimal(1), (price - balance).quantize(Decimal("0.01"), rounding=ROUND_CEILING))
+            limit = total([profile.get("payment_limit")], "left_rub")
+            if limit is None or amount > limit:
+                return reply(text + " На балансе недостаточно средств.",
+                             [events.handoff_button(f"Помочь с пополнением для услуги «{title}».")], facts=facts)
+            facts["topup"] = amount
+            return reply(text + f" Для подключения пополните баланс минимум на {events.rub(amount)}.",
+                         [events.topup_button(amount)], facts=facts)
+    return reply(text, [events.service_button(f"{verb} «{title}»", item["id"], action, catalog)], facts=facts)

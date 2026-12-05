@@ -213,3 +213,54 @@ def test_refund_reaches_operator_when_billing_is_down(tmp_path, monkeypatch):
         assert not stream[-1].get("checked")
     finally:
         tc.__exit__(None, None, None)
+
+
+def test_named_service_chat(tmp_path, monkeypatch):
+    from pathlib import Path
+    fixture = Path(__file__).parent / "fixtures/stand/9000000001.json"
+    profile = json.loads(fixture.read_text())
+    profile["billing"]["balance"] = [{"sum": "300"}]
+    profile["payment_limit"] = {"left_rub": 1000}
+    calls = []
+
+    def stand(request):
+        calls.append((request.method, request.url.path, request.headers["Authorization"]))
+        return httpx.Response(200, json=profile)
+
+    monkeypatch.setattr(app_module, "LOG_DIR", tmp_path)
+    tc = client_with_stand(stand)
+
+    def ask(text):
+        before = len(calls)
+        stream = events(tc.post("/chat", json={"message": text}, headers={"Authorization": TOKEN}))
+        assert calls[before:] == [("GET", "/profile", TOKEN)]
+        assert stream[0]["type"] == "status"
+        return stream[-1]
+
+    try:
+        msg = ask("Подключите мне пакет интернета 3GB, пожалуйста")
+        button, = msg["buttons"]
+        assert (button["kind"], button["action"], button["service_id"]) == ("service", "activate", 1740)
+        assert "230" in msg["text"] and "разово" in msg["text"]
+        assert next(s["conditions"] for s in profile["available_services"] if s["id"] == 1740) in msg["text"]
+
+        msg = ask("Отключи роуминг")
+        assert msg["buttons"][0]["action"] == "deactivate"
+        assert msg["buttons"][0]["service_id"] == 5
+        assert "уже подключена" in ask("Подключить роуминг")["text"]
+
+        options = ask("Отключи интернет")["buttons"]
+        assert all(b["kind"] == "reply" for b in options) and len(options) >= 2
+        choice = next(b for b in options if b["label"] == "Мобильный интернет")
+        assert ask(choice["text"])["buttons"][0]["service_id"] == 1244
+        assert ask("Отключи роумиг")["buttons"][0]["kind"] == "reply"
+        for text in ("Отключи все услуги", "Подключи неизвестную опцию", "Отключи роуминг для 9000000012"):
+            assert not ask(text).get("buttons")
+
+        profile["billing"]["balance"] = [{"sum": "20.05"}]
+        assert ask("Подключить 3 гигабайта")["buttons"][0]["amount"] == 209.95
+        profile["payment_limit"]["left_rub"] = 100
+        assert ask("Подключить 3 ГБ")["buttons"][0]["kind"] == "handoff"
+        assert ask("Подключить Гороскоп дня")["buttons"][0]["kind"] == "handoff"
+    finally:
+        tc.__exit__(None, None, None)
