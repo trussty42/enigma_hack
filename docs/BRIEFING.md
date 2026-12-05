@@ -778,10 +778,10 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=password -d username=900000000
 ```python
 from gigachat import GigaChat
 giga = GigaChat(credentials=os.getenv("GIGACHAT_CREDENTIALS"), scope="GIGACHAT_API_PERS",
-                ca_bundle_file="certs/russian_trusted_root_ca.pem", model="GigaChat-2")
+                ca_bundle_file="russian_trusted_root_ca.pem", model="GigaChat-2")
 print([m.id for m in giga.get_models().data])
 ```
-Частые ошибки: `CERTIFICATE_VERIFY_FAILED` → не передан сертификат из `certs/`; `400` на `/api/v2/oauth` → пустой/неверный ключ
+Частые ошибки: `CERTIFICATE_VERIFY_FAILED` → не передан корневой сертификат Минцифры (https://www.gosuslugi.ru/crt; в нашей сборке его содержит gpt2giga); `400` на `/api/v2/oauth` → пустой/неверный ключ
 (не та переменная в `.env`, кавычки/пробелы, Client Secret вместо ключа авторизации) или не тот `scope`.
 
 **Ограничения, которые ⚠️ нужно проверить** (влияют на скорость и метрики):
