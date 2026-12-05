@@ -1,7 +1,8 @@
 """Карточка счёта по данным GET /profile."""
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_CEILING, Decimal, InvalidOperation
 
+from agent import events
 from agent.contracts import Answer, Intent, Route
 from agent.events import rub
 
@@ -65,3 +66,32 @@ def info_card(profile: dict, intent: Intent) -> Answer:
     rows = [{"label": label, "value": value or "Нет данных"} for label, value in fields.items()]
     return Answer(route=Route.SOLVE, intent=intent, template_text="", facts_used=facts,
                   card={"title": "Ваш тариф и баланс", "rows": rows})
+
+
+def topup_advice(profile: dict) -> Answer | None:
+    """«Сколько пополнить, чтобы хватило»: абонплата минус баланс, как в регламенте (п. «абонплата не списана»).
+    Сумму считает код; данных не хватает — None (вызывающий покажет карточку счёта)."""
+    billing = profile.get("billing") or {}
+    plan = (billing.get("tariff") or {}).get("tariffPlan") or {}
+    roaming = profile.get("roaming") or {}
+    balance = total(billing.get("balance"), "sum")
+    fee = total([(roaming.get("tariff") or {}).get("constructor") or {}], "abon")
+    if balance is None or fee is None:
+        return None
+    when = next_charge(plan, roaming)
+    charge = f"абонплата {rub(fee)} спишется {when}" if when else f"абонплата {rub(fee)}"
+    facts = {"balance": balance, "fee": fee, "date": when}
+    if balance > fee:
+        return Answer(route=Route.SOLVE, intent=Intent.CHECK_BALANCE, facts_used=facts,
+                      template_text=f"Пополнять не нужно: на счёте {rub(balance)}, {charge}.")
+    amount = max(Decimal(1), fee - balance + Decimal("0.01")).quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+    facts["topup"] = amount
+    text = f"На счёте {rub(balance)}, {charge}. Чтобы хватило, пополните баланс минимум на {rub(amount)}."
+    left = total([profile.get("payment_limit") or {}], "left_rub")
+    if left is None or amount > left:
+        return Answer(route=Route.SOLVE, intent=Intent.CHECK_BALANCE, facts_used=facts,
+                      template_text=text + " Лимит пополнений на этот месяц не позволяет — поможет оператор.",
+                      buttons=[events.handoff_button(f"Абоненту не хватает {rub(amount)} до абонплаты, "
+                                                     "а лимит пополнений исчерпан.")])
+    return Answer(route=Route.SOLVE, intent=Intent.CHECK_BALANCE, facts_used=facts, template_text=text,
+                  buttons=[events.topup_button(amount)])

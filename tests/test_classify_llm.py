@@ -75,12 +75,12 @@ def test_bad_model_answer_raises(data):
 def test_previous_question_goes_to_model_as_context(monkeypatch):
     seen = fake_llm(monkeypatch, classify={"topic": "motiv", "intents": ["roaming"]})
     history = [Message("user", "Как работает роуминг?"), Message("assistant", "В роуминге …")]
-    fast = classify_text("А в Турции?")
+    fast = classify_text("А в Анталье?")
     assert fast.topic is Topic.OFFTOPIC
-    cls = asyncio.run(classify_llm.refine(ctx("А в Турции?", history), fast))
+    cls = asyncio.run(classify_llm.refine(ctx("А в Анталье?", history), fast))
     assert cls.intents == [Intent.ROAMING]
     prompt = seen[0][1]["messages"][-1]["content"]
-    assert "Как работает роуминг?" in prompt and "А в Турции?" in prompt
+    assert "Как работает роуминг?" in prompt and "А в Анталье?" in prompt
 
 
 @pytest.mark.parametrize("kwargs,reason", [
@@ -111,3 +111,24 @@ def test_chat_model_down_asks_to_clarify(monkeypatch, tmp_path):
     fake_llm(monkeypatch, error=500)
     evs, log = chat(monkeypatch, tmp_path, "что у меня с деньгами")
     assert log["route"] == "clarify" and log["classify"] == "fast:llm_error"
+
+
+def test_model_cannot_call_motiv_words_offtopic(monkeypatch):
+    """Первая ступень нашла слова про связь и деньги («непонятно») — ответ модели «постороннее» не принимаем."""
+    fake_llm(monkeypatch, classify={"topic": "offtopic", "intents": []})
+    fast = Classification(topic=Topic.UNCLEAR, confidence=0.3)
+    meta = {}
+    assert asyncio.run(classify_llm.refine(ctx("что-то с балансом странное"), fast, meta)) is fast
+    assert meta["classify"] == "fast:llm_offtopic"
+
+
+def test_model_offtopic_accepted_when_fast_also_offtopic(monkeypatch):
+    fake_llm(monkeypatch, classify={"topic": "offtopic", "intents": []})
+    fast = Classification(topic=Topic.OFFTOPIC, confidence=0.6)
+    assert asyncio.run(classify_llm.refine(ctx("чё посмотреть вечерком"), fast)).topic is Topic.OFFTOPIC
+
+
+def test_model_balance_with_topup_words_gets_topup(monkeypatch):
+    fake_llm(monkeypatch, classify={"topic": "motiv", "intents": ["check_balance"]})
+    cls = asyncio.run(classify_llm.refine(ctx("а мне на абонентку денег хватает вообще"), Classification(topic=Topic.UNCLEAR)))
+    assert cls.intents == [Intent.CHECK_BALANCE] and cls.entities.get("topup") is True

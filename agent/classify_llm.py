@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from typing import Any
 
 from .classify import GREETING, norm
@@ -29,7 +30,7 @@ LABELS: dict[Intent, str] = {
     Intent.INTERNET_DOWN: "мобильный интернет не работает совсем",
     Intent.SLOW_INTERNET: "интернет работает, но медленно",
     Intent.NO_CONNECTION: "нет связи, не проходят звонки, нет сети",
-    Intent.CHECK_BALANCE: "сколько денег на счёте (баланс)",
+    Intent.CHECK_BALANCE: "сколько денег на счёте (баланс), хватит ли денег, сколько пополнить или доплатить",
     Intent.PACKAGE_LIMIT: "остатки гигабайт, минут, SMS; пакет закончился",
     Intent.TARIFF_INFO: "какой у меня тариф, что в него входит",
     Intent.CHANGE_TARIFF: "сменить тариф",
@@ -44,6 +45,7 @@ LABELS: dict[Intent, str] = {
     Intent.OTHER: "про связь и Мотив, но ни одно из перечисленного (перенос номера, eSIM, договор)",
 }
 SERVICE_INTENTS = {Intent.ENABLE_SERVICE, Intent.DISABLE_SERVICE}
+TOPUP_WORDS = re.compile(r"пополн|доплат|хват|положи|закин|внест|внес")
 
 SYSTEM = (
     "Ты определяешь тему сообщения абонента оператора связи «Мотив». Абоненты пишут с ошибками, "
@@ -79,7 +81,7 @@ def deadline() -> float:
 
 def should_try(cls: Classification, text: str) -> bool:
     """Модель нужна только там, где регулярки не узнали вопрос. Приветствие и пустяки — без модели."""
-    if not enabled() or cls.topic not in (Topic.UNCLEAR, Topic.OFFTOPIC):
+    if not enabled() or cls.topic not in (Topic.UNCLEAR, Topic.OFFTOPIC) or cls.entities.get("vague"):
         return False
     t = norm(text)
     if len(t) < 3 or len(t) > 500:
@@ -147,5 +149,13 @@ async def refine(ctx: Context, fast: Classification, meta: dict[str, Any] | None
         log.warning("классификатор-модель: %s", e)
         meta["classify"] = "fast:llm_error"
         return fast
+    # Модель не может объявить посторонним вопрос со словами про связь и деньги (их нашла первая ступень):
+    # лучше уточнить кнопками, чем ответить «я помогаю с услугами Мотива»
+    if cls.topic is Topic.OFFTOPIC and fast.topic is Topic.UNCLEAR:
+        meta["classify"] = "fast:llm_offtopic"
+        return fast
+    # «Сколько доплатить» → баланс с расчётом суммы пополнения, а не просто карточка
+    if cls.intents[:1] == [Intent.CHECK_BALANCE] and TOPUP_WORDS.search(norm(ctx.text)):
+        cls.entities["topup"] = True
     meta["classify"] = "llm"
     return cls
