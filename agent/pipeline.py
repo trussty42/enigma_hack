@@ -20,7 +20,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from . import events as ev
-from . import guards
+from . import classify_llm, guards
 from . import phrase as phrasing
 from .llm import track_usage
 from .classify import classify_text
@@ -67,7 +67,8 @@ def after_apn(ctx: Context) -> bool:
             and ctx.history[-1].content.startswith(APN_ADVICE))
 
 
-async def classify(ctx: Context, cleaned_text: str) -> Classification:
+async def classify(ctx: Context, cleaned_text: str, step: Step | None = None,
+                   meta: dict[str, Any] | None = None) -> Classification:
     """До подключения классификатора узнаём команду с кнопки в чате."""
     text = cleaned_text.casefold().strip().rstrip(".!?")
     if text in {"верните деньги", "верните ошибочный платёж", "верните ошибочный платеж",
@@ -86,6 +87,11 @@ async def classify(ctx: Context, cleaned_text: str) -> Classification:
         return Classification(topic=Topic.MOTIV, intents=[Intent.INTERNET_DOWN], confidence=1.0)
     # Свободный текст: ключевые слова (agent/classify.py). Услуги («подключи …») распознаны выше.
     cls = classify_text(cleaned_text)
+    # Не узнали — вторая ступень, модель (agent/classify_llm.py): «скок бабок на балике», «а в Турции?»
+    if classify_llm.should_try(cls, cleaned_text):
+        if step:
+            await step("Разбираю вопрос…")
+        cls = await classify_llm.refine(ctx, cls, meta)
     if Intent.DISPUTE_CHARGE in cls.intents and REFUND.search(text):
         cls.entities["refund"] = True
     return cls
@@ -187,7 +193,7 @@ async def run(ctx: Context, stand: StandClient, meta: dict[str, Any]) -> AsyncIt
                 await queue.put(ev.message(verdict.reply or "С этим я помочь не могу. Спросите меня о тарифе, связи или списаниях."))
                 return
 
-            cls = await classify(ctx, verdict.cleaned_text or ctx.text)
+            cls = await classify(ctx, verdict.cleaned_text or ctx.text, step, meta)
             rt = route(cls)
             meta.update(topic=cls.topic.value, intents=[i.value for i in cls.intents], route=rt.value,
                         stage=cls.stage, confidence=cls.confidence)
