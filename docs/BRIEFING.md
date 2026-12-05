@@ -709,6 +709,82 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=password -d username=900000000
 - **Цену диалога** (токены × цена модели) считаем сами и называем на защите. Логировать `usage` из ответов LLM.
 - Для скорости: стримить статусы до вызова LLM; LLM только там, где нужна; короткие промпты; кеширование KB; параллельные запросы к стенду.
 
+### 13.1. GigaChat: как подключить
+
+> Источники: шаги получения токена — из официальной документации (прислал пользователь); адреса и поведение — из исходников
+> официального Python SDK `gigachat` 0.2.4 и прокси `gpt2giga` 0.3.2 (PyPI/GitHub). Сайт `developers.sber.ru` из облачной
+> сессии недоступен, поэтому пункты с ⚠️ **не сверены** с официальной документацией — проверить при первом запуске.
+
+**Схема авторизации (двухшаговая, не как у OpenAI):**
+1. В личном кабинете Studio выпускается **ключ авторизации** (Authorization key, base64 от `client_id:client_secret`). Он хранится только в `.env` (`GIGACHAT_CREDENTIALS`), **не коммитить**.
+2. По нему получаем **access token**:
+   ```sh
+   curl -L -X POST 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth' \
+     -H 'Content-Type: application/x-www-form-urlencoded' \
+     -H 'Accept: application/json' \
+     -H "RqUID: $(uuidgen)" \
+     -H "Authorization: Basic $GIGACHAT_CREDENTIALS" \
+     --data-urlencode 'scope=GIGACHAT_API_PERS'
+   ```
+   - `RqUID` — обязательный, уникальный uuid4 на каждый запрос.
+   - `scope`: `GIGACHAT_API_PERS` — физлица (наш случай: бесплатный пакет, о котором говорили на вводной); `GIGACHAT_API_B2B` — ИП/юрлица по платным пакетам; `GIGACHAT_API_CORP` — ИП/юрлица pay-as-you-go.
+   - Ответ: `{"access_token": "...", "expires_at": <unix-время в **миллисекундах**>}` (так в SDK). ⚠️ Время жизни токена — по памяти **30 минут**; SDK обновляет токен заранее, с буфером.
+3. Запросы к модели — `Authorization: Bearer <access_token>`.
+
+**Адреса API:**
+| Что | Адрес |
+|---|---|
+| Токен | `https://ngw.devices.sberbank.ru:9443/api/v2/oauth` |
+| API (новый адрес по умолчанию в SDK 0.2.4) | `https://api.giga.chat/v1` |
+| API (прежний адрес, встречается в документации/примерах) | `https://gigachat.devices.sberbank.ru/api/v1` |
+| Чат | `POST /chat/completions` (в новых SDK также `/v2/chat/completions`) |
+| Список моделей | `GET /models` |
+| Подсчёт токенов | `POST /tokens/count` |
+
+**Чем отличается от OpenAI** (поэтому напрямую в `openai`-клиент не подставить):
+- двухшаговая авторизация с протухающим токеном вместо статичного API-ключа;
+- в нативном API v1 — `functions` / `function_call` вместо `tools` / `tool_calls`; ⚠️ свои параметры (`repetition_penalty`, `profanity_check` и др.);
+- TLS: сертификаты выданы **Russian Trusted Root CA (НУЦ Минцифры)** — без него будет ошибка проверки сертификата.
+  Сертификат публикуется на `https://www.gosuslugi.ru/crt`. **Не отключать проверку TLS** (`verify=False`) — ставить сертификат в контейнер.
+
+**Рекомендуемый способ — прокси `gpt2giga`** (MIT, ai-forever): поднимает **OpenAI-совместимый** API поверх GigaChat,
+сам получает и обновляет токен, содержит встроенный Russian Trusted Root CA. Тогда агент остаётся «чистым» OpenAI-клиентом,
+и модель меняется конфигом — как требует кейс.
+- Установка: `pip install gpt2giga` или Docker-образ `gigateam/gpt2giga` / `ghcr.io/ai-forever/gpt2giga` (зафиксировать версию тега).
+- Порт по умолчанию **8090**. Эндпоинты: `GET /models`, `POST /chat/completions`, `POST /embeddings`, `POST /responses` (+ Anthropic/Gemini-совместимые), `GET /health`; доступны под корнем и под `/v1`.
+- Переменные окружения:
+  ```
+  GIGACHAT_CREDENTIALS=<ключ авторизации>        # секрет, только в .env
+  GIGACHAT_SCOPE=GIGACHAT_API_PERS
+  GIGACHAT_MODEL=<модель по умолчанию>           # в примере gpt2giga — GigaChat-2-Max; нам — Lite-вариант
+  GIGACHAT_VERIFY_SSL_CERTS=True
+  GIGACHAT_USE_BUNDLED_CA=True                   # встроенный корневой сертификат НУЦ
+  GPT2GIGA_HOST=0.0.0.0
+  GPT2GIGA_PORT=8090
+  GPT2GIGA_MODE=DEV                               # PROD отключает /docs и требует API-ключ прокси
+  # GPT2GIGA_ENABLE_API_KEY_AUTH=True / GPT2GIGA_API_KEY=...  — если прокси торчит наружу
+  # GPT2GIGA_MODEL_MAX_CONNECTIONS='{"GigaChat-2":1}'          — ограничить параллельные запросы
+  ```
+- Агент тогда настраивается так: `LLM_BASE_URL=http://gpt2giga:8090/v1`, `LLM_API_KEY=` (пусто или ключ прокси), `LLM_MODEL=<модель>`.
+- В `docker-compose.yml` — отдельный сервис `gpt2giga`, агент ходит к нему по имени сервиса.
+
+**Модели** ⚠️ (сверить через `GET /models` после получения токена): линейка GigaChat 2 — `GigaChat-2` (Lite), `GigaChat-2-Pro`, `GigaChat-2-Max`;
+в старых примерах встречаются `GigaChat`, `GigaChat-Pro`, `GigaChat-Max`. По совету организаторов начинаем с **Lite**, Pro/Max — только для
+ступени 2 классификатора или резюме, если Lite не справится (и это надо обосновать в экономике).
+
+**Ограничения, которые ⚠️ нужно проверить** (влияют на скорость и метрики):
+- лимит параллельных запросов для физлиц (по памяти — очень низкий, порядка **одного потока**) → на защите и при прогоне эвалов запросы встанут в очередь.
+  Эвалы гонять последовательно; в агенте — минимум вызовов LLM на сообщение;
+- объём бесплатного пакета токенов по моделям (на вводной прозвучало «365 миллионов токенов»), его расход — следить в кабинете;
+- цены за 1M токенов для расчёта экономики (Lite/Pro/Max) — взять из кабинета/тарифов на дату защиты.
+
+**Подсчёт стоимости:** брать `usage` из ответа `/chat/completions` (prompt/completion/total tokens) и логировать на каждый вызов;
+`POST /tokens/count` — для оценки промптов заранее.
+
+**Сеть облачной сессии Claude:** хосты `ngw.devices.sberbank.ru`, `api.giga.chat`, `gigachat.devices.sberbank.ru`, `developers.sber.ru`
+сейчас **заблокированы**. Для работы с GigaChat из облака их нужно разрешить в окружении (с подтверждением пользователя),
+а ключ авторизации передавать только через секреты окружения, не в чат.
+
 ---
 
 ## 14. Окружение облачной сессии Claude: что работает, что нет
