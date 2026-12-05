@@ -425,18 +425,18 @@ team-kit/
   app/                       — React (CRA 5, React 18), Dockerfile: node:20 build → nginx
     public/                  — index.html, картинки (assistent.jpg, operator.jpg, reboot.png, GB_exchange.png, qna-sticker.png)
     src/
-      App.j_ index.j_ agent.j_ stand.j_ testUsers.j_ icons.j_ index.css
-      screens/  HomeScreen ChatScreen SupportScreen LoginScreen (.j_)
-      components/ ServiceSheet TopUpSheet AccountMenu StatusBar TabBar Hourglass (.j_)
+      App.js index.js agent.js stand.js testUsers.js icons.js index.css   (в zip — .j_)
+      screens/  HomeScreen ChatScreen SupportScreen LoginScreen (.js)
+      components/ ServiceSheet TopUpSheet AccountMenu StatusBar TabBar Hourglass (.js)
 ```
 
-> ⚠️ **Комплект пока не лежит в репозитории.** Он был загружен в одну сессию как файл. Если его нет в репо —
-> попросите пользователя загрузить zip ещё раз или добавить `team-kit/` в репозиторий.
+> ✅ **Комплект лежит в репозитории: `team-kit/`** (как в архиве, но файлы `app/src/*.j_` уже переименованы в `.js`;
+> `npm ci && npm run build` проверен — собирается). Исходники кейса — в `docs/source/`:
+> `01-Кейс.docx`, `00-Старт.txt`, `openapi.json`, `vvodnaya_transcript_raw.txt` (сырая расшифровка вводной, без пунктуации).
 
 ### 9.2. Подводные камни, найденные при чтении кода
-1. **Все `.js` в `app/src` переименованы в `.j_`** (видимо, чтобы архив прошёл почтовые фильтры).
-   Перед сборкой переименовать обратно: `find app/src -name '*.j_' -exec sh -c 'mv "$1" "${1%.j_}.js"' _ {} \;`.
-   Иначе CRA не найдёт `src/index.js` и сборка упадёт.
+1. В архиве все `.js` в `app/src` были переименованы в `.j_` (видимо, ради почтовых фильтров).
+   **В репозитории это уже исправлено** — файлы `.js`.
 2. **Результат действия с услугой НЕ попадает в историю агента**, хотя README обещает обратное:
    `ChatScreen` пушит «✅ Услуга подключена» с `system: true`, а история для агента фильтрует `!m.system`.
    То же для сообщения после пополнения. → После действий агент должен **заново читать `/profile`**
@@ -704,7 +704,7 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=password -d username=900000000
 Аудио предварительно: `ffmpeg -i in.m4a -ar 16000 -ac 1 a.wav`.
 
 **Загруженные пользователем файлы** (zip, openapi.json, m4a) лежали в `/root/.claude/uploads/…` первой сессии —
-**в других сессиях их нет**. Всё нужное из них перенесено в этот документ; сам `team-kit` нужно положить в репо (раздел 9.1).
+в других сессиях их нет. Их содержимое перенесено в репо: `team-kit/` и `docs/source/` (аудио — только расшифровкой).
 
 Git: рабочая ветка первой сессии — `claude/elegant-noether-6zg47w`.
 
@@ -763,7 +763,7 @@ docker-compose.yml, .env.example, README.md
 ## 16. План работ и чек-лист готовности
 
 ### 16.1. Порядок (предложение)
-1. Положить `team-kit` в репо, переименовать `.j_` → `.js`, проверить `docker compose up --build` с пустым агентом.
+1. ~~Положить `team-kit` в репо, переименовать `.j_` → `.js`~~ (сделано). Проверить `docker compose up --build` с пустым агентом.
 2. Получить доступ к стенду; снять фикстуры профилей всех абонентов; выкачать KB.
 3. Движок регламента + формулы денег + юнит-тесты на 10 абонентах (вкл. 9 и 10) — **без LLM**.
 4. Каркас агента: SSE, статусы, клиент стенда с allowlist, карточки баланса/тарифа.
