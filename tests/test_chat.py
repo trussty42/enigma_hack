@@ -125,3 +125,36 @@ def test_internet_priority_and_followup(tmp_path, monkeypatch, balance, gb, serv
             assert followup[-1]["type"] == "handoff" and "APN" in followup[-1]["checked"]
     finally:
         tc.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("question", ["Сколько у меня денег и гигабайт?", "Какой у меня тариф?",
+                                      "Когда спишется абонплата?", "Сколько у меня осталось ГБ?"])
+def test_account_card(tmp_path, monkeypatch, question):
+    profile = {
+        "billing": {
+            "balance": [{"sum": "10.40"}, {"sum": "-12.55"}],
+            "tariff": {"tariffPlan": {"name": "Тестовый"}},
+            "resourcePack": [{"unit_name": "Гб", "volume": "0.5", "nominal": 2},
+                             {"unit_name": "Гб", "volume": "1", "nominal": 3},
+                             {"unit_name": "Мин", "volume": 0}],
+        },
+        "roaming": {"charge_date": "2026-12-12", "tariff": {"constructor": {"abon": "300"}}},
+    }
+
+    def stand(request):
+        assert request.method == "GET" and request.url.path == "/profile"
+        assert request.headers["Authorization"] == TOKEN
+        return httpx.Response(200, json=profile)
+
+    monkeypatch.setattr(app_module, "LOG_DIR", tmp_path)
+    tc = client_with_stand(stand)
+    try:
+        stream = events(tc.post("/chat", json={"message": question}, headers={"Authorization": TOKEN}))
+        assert stream[0]["type"] == "status"
+        assert stream[-1]["type"] == "card"
+        rows = {r["label"]: r["value"] for r in stream[-1]["rows"]}
+        assert rows == {"Баланс": "-2,15 ₽", "Тариф": "Тестовый", "Абонплата": "300 ₽",
+                        "Следующее списание": "12.12.2026", "Интернет": "1,5 из 5 ГБ",
+                        "Минуты": "0 мин", "Сообщения": "Нет данных"}
+    finally:
+        tc.__exit__(None, None, None)

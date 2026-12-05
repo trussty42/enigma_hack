@@ -20,6 +20,7 @@ from typing import Any
 
 from . import events as ev
 from .contracts import Answer, Classification, Context, GuardVerdict, Intent, Route, Topic
+from .rules.account import info_card
 from .rules.internet import APN_ADVICE, KB_QUERIES, InternetGuidance, add_guidance, diagnose_internet
 from .stand import StandClient, StandError
 
@@ -33,6 +34,15 @@ TOP_TOPICS = [
     ("Почему списали деньги?", "Почему списали деньги?"),
     ("Баланс и остатки", "Сколько у меня денег и гигабайт?"),
 ]
+
+
+ACCOUNT_QUESTIONS = {
+    "баланс": Intent.CHECK_BALANCE, "какой у меня баланс": Intent.CHECK_BALANCE,
+    "баланс и остатки": Intent.CHECK_BALANCE, "сколько у меня денег и гигабайт": Intent.CHECK_BALANCE,
+    "мой тариф": Intent.TARIFF_INFO, "какой у меня тариф": Intent.TARIFF_INFO,
+    "остатки": Intent.PACKAGE_LIMIT, "сколько у меня осталось гб": Intent.PACKAGE_LIMIT,
+    "дата списания": Intent.CHARGE_DATE, "когда спишется абонплата": Intent.CHARGE_DATE,
+}
 
 
 # --- заглушки модулей (заменить реализациями) -------------------------------
@@ -50,7 +60,10 @@ def after_apn(ctx: Context) -> bool:
 
 async def classify(ctx: Context, cleaned_text: str) -> Classification:
     """До подключения классификатора узнаём команду с кнопки в чате."""
-    if cleaned_text.casefold().strip().rstrip(".!?") in {"не работает интернет", "не работает инет"} or after_apn(ctx):
+    text = cleaned_text.casefold().strip().rstrip(".!?")
+    if text in ACCOUNT_QUESTIONS:
+        return Classification(topic=Topic.MOTIV, intents=[ACCOUNT_QUESTIONS[text]], confidence=1.0)
+    if text in {"не работает интернет", "не работает инет"} or after_apn(ctx):
         return Classification(topic=Topic.MOTIV, intents=[Intent.INTERNET_DOWN], confidence=1.0)
     return Classification(topic=Topic.UNCLEAR, confidence=0.0)
 
@@ -75,6 +88,8 @@ async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str
             buttons=[ev.reply_button(label, text) for label, text in TOP_TOPICS],
         )
     intent = cls.intents[0] if cls.intents else Intent.OTHER
+    if rt is Route.SOLVE and intent in ACCOUNT_QUESTIONS.values():
+        return info_card(profile, intent)
     if intent is Intent.INTERNET_DOWN and rt is Route.SOLVE:
         await step("Проверяю остатки и списание абонплаты…")
         answer = diagnose_internet(profile)
