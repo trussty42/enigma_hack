@@ -269,3 +269,96 @@ def test_named_service_chat(tmp_path, monkeypatch):
         assert ask("Подключить Гороскоп дня")["buttons"][0]["kind"] == "handoff"
     finally:
         tc.__exit__(None, None, None)
+
+
+def test_topup_updates_next_balance_card(tmp_path, monkeypatch):
+    from pathlib import Path
+    fixture = Path(__file__).parent / "fixtures/internet_fee_unpaid.json"
+    profile = json.loads(fixture.read_text(encoding="utf-8"))
+    reads = []
+
+    def stand(request):
+        reads.append((request.method, request.url.path, request.headers["Authorization"]))
+        return httpx.Response(200, json=profile)
+
+    monkeypatch.setattr(app_module, "LOG_DIR", tmp_path)
+    tc = client_with_stand(stand)
+    try:
+        question = "Не работает интернет"
+        first = events(tc.post("/chat", json={"message": question}, headers={"Authorization": TOKEN}))[-1]
+        assert first["buttons"][0]["amount"] == 190.01
+
+        # Состояние биллинга после пополнения и автоматического списания абонплаты.
+        profile["billing"]["balance"] = [{"sum": "0.01"}]
+        profile["billing"]["resourcePack"][0]["volume"] = "20"
+        del profile["roaming"]["status_id"]
+        history = [{"role": "user", "content": question}, {"role": "assistant", "content": first["text"]}]
+        card = events(tc.post("/chat", json={"message": "Я пополнил, какой теперь баланс?", "history": history},
+                              headers={"Authorization": TOKEN}))[-1]
+        assert card["type"] == "card"
+        rows = {r["label"]: r["value"] for r in card["rows"]}
+        assert rows["Баланс"] == "0,01 ₽"
+        assert rows["Интернет"] == "20 ГБ"
+        assert reads == [("GET", "/profile", TOKEN)] * 2
+    finally:
+        tc.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_service_status_after_confirmation_or_cancellation(tmp_path, monkeypatch, confirmed):
+    service = {"id": 5, "name": "Роуминг", "price_rub": 0, "conditions": "Связь в поездках.",
+               "is_active": True, "can_deactivate": True}
+    reads = []
+
+    def stand(request):
+        reads.append((request.method, request.url.path, request.headers["Authorization"]))
+        return httpx.Response(200, json={"available_services": [service]})
+
+    monkeypatch.setattr(app_module, "LOG_DIR", tmp_path)
+    tc = client_with_stand(stand)
+    try:
+        question = "Отключи роуминг"
+        first = events(tc.post("/chat", json={"message": question}, headers={"Authorization": TOKEN}))[-1]
+        assert first["buttons"][0]["action"] == "deactivate"
+        if confirmed:
+            service.update(is_active=False, can_deactivate=False)
+
+        # Одинаковая история в обоих случаях, как после закрытия окна услуги в приложении.
+        history = [{"role": "user", "content": question}, {"role": "assistant", "content": first["text"]}]
+        second = events(tc.post("/chat", json={"message": question, "history": history},
+                                headers={"Authorization": TOKEN}))[-1]
+        if confirmed:
+            assert "уже отключена" in second["text"] and not second.get("buttons")
+        else:
+            assert second["buttons"] == first["buttons"]
+        assert reads == [("GET", "/profile", TOKEN)] * 2
+    finally:
+        tc.__exit__(None, None, None)
+
+
+def test_proactive_hint_reflects_current_profile():
+    from pathlib import Path
+    fixture = Path(__file__).parent / "fixtures/internet_negative_balance.json"
+    profile = json.loads(fixture.read_text(encoding="utf-8"))
+    calls = []
+
+    def stand(request):
+        calls.append((request.method, request.url.path, request.headers["Authorization"]))
+        return httpx.Response(200, json=profile)
+
+    tc = client_with_stand(stand)
+    try:
+        def hint():
+            response = tc.post("/chat/proactive", headers={"Authorization": TOKEN})
+            response.raise_for_status()
+            return response.json()
+
+        assert hint()["message"] == "Не работает интернет"
+        # Пополнили с запасом: ни причины «нет интернета», ни нехватки на абонплату — плашки нет
+        profile["billing"]["balance"] = [{"sum": "1000"}]
+        assert hint() is None
+        profile.clear()
+        assert hint() is None
+        assert calls == [("GET", "/profile", TOKEN)] * 3
+    finally:
+        tc.__exit__(None, None, None)
