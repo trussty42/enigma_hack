@@ -1,5 +1,7 @@
 """Диагностика для кнопки «Не работает интернет»."""
+from dataclasses import dataclass
 from datetime import date
+import re
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
 
 from agent import events
@@ -15,13 +17,24 @@ def number(value):
 
 def diagnose_profile(profile):
     """Выдать рекомендацию только если исключены причины выше по регламенту."""
+    restriction = profile.get("regional_restriction", False)
+    if restriction is True:
+        return guidance("regional", "В регионе действуют ограничения мобильного интернета. "
+                        "Доступны только сервисы из белого списка. Срок снятия ограничений неизвестен.")
+    if restriction is not False:
+        return None
     billing = profile["billing"]
     services = billing["services"]
-    if profile["regional_restriction"] is not False:
-        return None
+    active = set()
     for service in services["service"] + services["ownTariffService"]:
-        if int(service["id"]) in (2207, 2208) and service.get("is_blocked") not in (True, 1, "1"):
+        blocked = service.get("is_blocked", False)
+        if blocked in (False, 0, "0"):
+            active.add(int(service["id"]))
+        elif blocked not in (True, 1, "1"):
             return None
+    if active.intersection({2207, 2208}):
+        return guidance("cooling", "Для SIM действует период охлаждения. "
+                        "Чтобы восстановить мобильный интернет, пройдите проверку.")
 
     volumes = [number(p["volume"]) for p in billing["resourcePack"]
                if p["unit_name"].casefold() == "гб"]
@@ -36,7 +49,15 @@ def diagnose_profile(profile):
     balance = sum(number(b["sum"]) for b in billing["balance"])
     if not empty_package:
         if balance >= 0:
-            return None
+            if 1244 not in active:
+                return service_offer(profile, 1244, "activate", "Услуга «Мобильный интернет» отключена.",
+                                     "Подключить мобильный интернет")
+            if 2027 in active:
+                return service_offer(profile, 2027, "deactivate", "Включён «Доступный интернет». "
+                                     "Работают только Госуслуги и ВКонтакте.", "Отключить доступный интернет")
+            answer = guidance("apn", APN_ADVICE)
+            answer.facts_used = {"balance": balance, "gb_left": sum(volumes)}
+            return answer
         amount = (abs(balance) + Decimal(10)).quantize(Decimal("0.01"), rounding=ROUND_CEILING)
         if amount > number(profile["payment_limit"]["left_rub"]):
             return offer_operator("Баланс отрицательный. Для пополнения недостаточно оставшегося лимита.")
@@ -53,6 +74,59 @@ def diagnose_profile(profile):
                   template_text=f"Абонплата не списана. Пополните баланс минимум на {events.rub(amount)}, "
                                 "затем включите и выключите авиарежим.",
                   facts_used={"topup": amount}, buttons=[events.topup_button(amount)])
+
+
+def service_offer(profile, service_id, action, diagnosis, label):
+    catalog = profile.get("available_services") or []
+    if not any(item.get("id") == service_id and item.get(f"can_{action}") is True for item in catalog):
+        return offer_operator(diagnosis + " Самостоятельное изменение услуги сейчас недоступно.")
+    return Answer(route=Route.SOLVE, intent=Intent.INTERNET_DOWN, template_text=diagnosis,
+                  buttons=[events.service_button(label, service_id, action, catalog)])
+
+
+APN_ADVICE = "По данным профиля ограничений не видно. Проверьте точку доступа (APN) в настройках мобильной сети."
+KB_QUERIES = {"regional": "белые списки перечень доступных сервисов",
+              "cooling": "период охлаждения SIM пройти проверку капча",
+              "apn": "настройки точки доступа APN мобильный интернет"}
+
+
+@dataclass
+class InternetGuidance(Answer):
+    topic: str = ""
+
+
+def guidance(topic, text):
+    return InternetGuidance(route=Route.SOLVE, intent=Intent.INTERNET_DOWN, template_text=text, topic=topic)
+
+
+def add_guidance(answer, articles):
+    """Ищем инструкцию или целевую ссылку в тематическом фрагменте самой базы."""
+    markers = {"regional": ("белый список", "белые списки", "доступных сервис"),
+               "cooling": ("охлажден", "капч"), "apn": ("apn", "точк")}
+    for article in articles:
+        content = str(article.get("text") or "").strip()
+        section = " ".join(str(article.get(k) or "") for k in ("title", "section", "text")).casefold()
+        if not any(marker in section for marker in markers[answer.topic]):
+            continue
+        if answer.topic == "apn":
+            if content and "apn" in section:
+                answer.template_text += "\n" + content
+                break
+        else:
+            for line in content.splitlines():
+                cues = ("список", "сервис", "перечень") if answer.topic == "regional" else ("проверк", "капч")
+                if not any(cue in line.casefold() for cue in cues):
+                    continue
+                urls = re.findall(r"""https://[^\s<>()\[\]"']+""", line)
+                if len(urls) == 1:
+                    label = "Список доступных сервисов" if answer.topic == "regional" else "Пройти проверку"
+                    answer.buttons = [events.link_button(label, urls[0].rstrip(".,;"))]
+                    return
+    if answer.topic == "apn":
+        answer.buttons = [events.reply_button("Не помогло")]
+    else:
+        answer.template_text += " Сейчас нет подтверждённой ссылки."
+        answer.buttons = [events.handoff_button(answer.template_text)]
 
 
 def exhausted_package(profile):

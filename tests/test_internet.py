@@ -22,10 +22,10 @@ class InternetTests(unittest.TestCase):
 
     def test_higher_priority_conditions(self):
         self.profile["regional_restriction"] = True
-        self.assertIsNone(diagnose_profile(self.profile))
+        self.assertEqual(diagnose_profile(self.profile).topic, "regional")
         self.profile["regional_restriction"] = False
         self.profile["billing"]["services"]["ownTariffService"].append({"id": 2208})
-        self.assertIsNone(diagnose_profile(self.profile))
+        self.assertEqual(diagnose_profile(self.profile).topic, "cooling")
 
     def test_topup_above_limit(self):
         self.profile["payment_limit"]["left_rub"] = "190"
@@ -50,4 +50,9 @@ class InternetTests(unittest.TestCase):
         profile["payment_limit"]["left_rub"] = "35.39"
         self.assertEqual(diagnose_internet(profile).buttons[0]["kind"], "handoff")
         profile["billing"]["balance"] = [{"sum": "0"}]
-        self.assertIsNone(diagnose_profile(profile))
+        self.assertEqual(diagnose_profile(profile).topic, "apn")
+
+    def test_blocked_cooling_service_and_missing_restriction(self):
+        del self.profile["regional_restriction"]
+        self.profile["billing"]["services"]["service"].append({"id": 2207, "is_blocked": True})
+        self.assertEqual(diagnose_internet(self.profile).buttons[0]["kind"], "topup")

@@ -20,7 +20,7 @@ from typing import Any
 
 from . import events as ev
 from .contracts import Answer, Classification, Context, GuardVerdict, Intent, Route, Topic
-from .rules.internet import diagnose_internet
+from .rules.internet import APN_ADVICE, KB_QUERIES, InternetGuidance, add_guidance, diagnose_internet
 from .stand import StandClient, StandError
 
 log = logging.getLogger("agent.pipeline")
@@ -42,9 +42,15 @@ def guard(ctx: Context) -> GuardVerdict:
     return GuardVerdict(ok=True, cleaned_text=ctx.text)
 
 
+def after_apn(ctx: Context) -> bool:
+    return (ctx.text.casefold().strip().rstrip(".!?") in {"не помогло", "всё равно не работает"}
+            and bool(ctx.history) and ctx.history[-1].role == "assistant"
+            and ctx.history[-1].content.startswith(APN_ADVICE))
+
+
 async def classify(ctx: Context, cleaned_text: str) -> Classification:
     """До подключения классификатора узнаём команду с кнопки в чате."""
-    if cleaned_text.casefold().strip().rstrip(".!?") in {"не работает интернет", "не работает инет"}:
+    if cleaned_text.casefold().strip().rstrip(".!?") in {"не работает интернет", "не работает инет"} or after_apn(ctx):
         return Classification(topic=Topic.MOTIV, intents=[Intent.INTERNET_DOWN], confidence=1.0)
     return Classification(topic=Topic.UNCLEAR, confidence=0.0)
 
@@ -58,7 +64,7 @@ def route(cls: Classification) -> Route:
     return Route.SOLVE
 
 
-async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str, Any], step: Step) -> Answer:
+async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str, Any], step: Step, stand: StandClient) -> Answer:
     """ЗАГЛУШКА (Дмитрий, Данил): ответы по маршруту. Обработчики намерений подключаются сюда."""
     if rt is Route.BOUNDARY:
         return Answer(route=rt, template_text="Я помогаю с услугами Мотива. Могу подсказать по тарифу, связи или списаниям.")
@@ -71,7 +77,21 @@ async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str
     intent = cls.intents[0] if cls.intents else Intent.OTHER
     if intent is Intent.INTERNET_DOWN and rt is Route.SOLVE:
         await step("Проверяю остатки и списание абонплаты…")
-        return diagnose_internet(profile)
+        answer = diagnose_internet(profile)
+        if isinstance(answer, InternetGuidance):
+            if answer.topic == "apn" and after_apn(ctx):
+                summary = (f"Не работает мобильный интернет. Баланс {ev.rub(answer.facts_used['balance'])}, "
+                           f"осталось {answer.facts_used['gb_left']} ГБ. Проверка APN не помогла.")
+                return Answer(route=Route.HANDOFF, intent=intent, template_text="Передаю вопрос оператору.",
+                              handoff={"summary": summary, "question": "Не работает интернет",
+                                       "intent": intent.value, "checked": ["баланс", "остатки", "услуги", "APN"]})
+            await step("Ищу инструкцию в базе знаний…")
+            try:
+                articles = await stand.kb_search(ctx.token, KB_QUERIES[answer.topic])
+            except StandError:
+                articles = []
+            add_guidance(answer, articles)
+        return answer
     await step("Готовлю ответ…")
     return Answer(route=Route.SOLVE, intent=intent,
                   template_text="Этот вопрос я пока не умею решать сам. Могу передать его оператору.",
@@ -127,7 +147,8 @@ async def run(ctx: Context, stand: StandClient, meta: dict[str, Any]) -> AsyncIt
                 await step("Получаю данные абонента…")
                 profile = await profile_task
 
-            answer = await handle(ctx, cls, rt, profile, step)
+            answer = await handle(ctx, cls, rt, profile, step, stand)
+            meta["route"] = answer.route.value
             if answer.intent:
                 meta["intent"] = answer.intent.value
             text = await phrase(ctx, answer)

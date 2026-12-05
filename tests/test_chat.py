@@ -70,3 +70,58 @@ def test_internet_chat_with_local_profile(tmp_path, monkeypatch, fixture_name, e
         assert calls == [("GET", "/profile", TOKEN)]
     finally:
         tc.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("balance,gb,services,restriction,kind,value", [
+    ("-25.40", 2, [], None, "topup", 35.40),  # абонент 9
+    ("0", 2, [2027], False, "service", 1244),  # 6 раньше 7
+    ("0", 2, [1244, 2027], False, "service", 2027),
+    ("0", 0, [2208], None, "link", "Пройти проверку"),  # абонент 10
+    ("0", 0, [2207], True, "link", "Список доступных сервисов"),
+    ("0", 2, [1244], None, "reply", "Не помогло"),
+])
+def test_internet_priority_and_followup(tmp_path, monkeypatch, balance, gb, services, restriction, kind, value):
+    profile = {
+        "billing": {"services": {"service": [{"id": sid} for sid in services], "ownTariffService": []},
+                    "resourcePack": [{"unit_name": "Гб", "volume": gb}], "balance": [{"sum": balance}]},
+        "payment_limit": {"left_rub": 1000},
+        "available_services": [{"id": 1244, "can_activate": True}, {"id": 2027, "can_deactivate": True}],
+    }
+    if restriction is not None:
+        profile["regional_restriction"] = restriction
+    def stand(request):
+        assert request.method == "GET" and request.headers["Authorization"] == TOKEN
+        if request.url.path == "/profile":
+            return httpx.Response(200, json=profile)
+        assert request.url.path == "/kb/search"
+        texts = {"Пройти проверку": "Период охлаждения SIM. Пройти проверку: https://fixture.test/check",
+                 "Список доступных сервисов": "Белые списки. Список сервисов: https://fixture.test/list",
+                 "Не помогло": "В настройках APN выберите профиль оператора."}
+        return httpx.Response(200, json={"results": [{"text": texts[value]}]})
+
+    monkeypatch.setattr(app_module, "LOG_DIR", tmp_path)
+    tc = client_with_stand(stand)
+    def chat(text, history):
+        return events(tc.post("/chat", json={"message": text, "history": history}, headers={"Authorization": TOKEN}))
+
+    try:
+        stream = chat("Не работает интернет", [])
+        assert stream[0]["type"] == "status"
+        result = stream[-1]
+        button, = result["buttons"]
+        assert button["kind"] == kind
+        if kind == "service":
+            assert button["service_id"] == value
+            assert button["action"] == ("activate" if value == 1244 else "deactivate")
+            profile["available_services"] = []
+            assert chat("Не работает интернет", [])[-1]["buttons"][0]["kind"] == "handoff"
+        elif kind == "topup":
+            assert button["amount"] == value
+        else:
+            assert button["label"] == value
+        if kind == "reply":
+            assert "выберите профиль оператора" in result["text"]
+            followup = chat("Не помогло", [{"role": "assistant", "content": result["text"]}])
+            assert followup[-1]["type"] == "handoff" and "APN" in followup[-1]["checked"]
+    finally:
+        tc.__exit__(None, None, None)
