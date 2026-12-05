@@ -294,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
     ttfs_ok = med <= 1500 and p95 <= 5000
     failed |= not ttfs_ok
     print(f"{'OK  ' if ttfs_ok else 'НИЖЕ'} {'первый статус':<22} медиана {med:.0f} мс, p95 {p95:.0f} мс "
-          "(цель 1500 / 5000; без сети и модели)")
+          "(цель 1500 / 5000; в эвалах — время до всего ответа, настоящее — по logs/dialogs.jsonl)")
     phrased = [r[1]["phrase"] for r in rows if r[1].get("phrase") and r[1]["phrase"] != "template"]
     if phrased:
         llm_ok = sum(1 for p in phrased if p == "llm")
