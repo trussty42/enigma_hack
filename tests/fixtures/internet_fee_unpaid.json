@@ -1,0 +1,10 @@
+{
+  "regional_restriction": false,
+  "billing": {
+    "balance": [{"sum": "100.00"}, {"sum": "10.00"}],
+    "services": {"service": [{"id": 1244}], "ownTariffService": []},
+    "resourcePack": [{"unit_name": "Гб", "volume": "0"}]
+  },
+  "roaming": {"status_id": 3, "tariff": {"constructor": {"abon": "300"}}},
+  "payment_limit": {"left_rub": "15000"}
+}
