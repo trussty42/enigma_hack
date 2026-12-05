@@ -220,7 +220,7 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
                 {m.buttons && m.buttons.length > 0 && (
                   <div className="msg-actions-row">
                     {m.buttons.map((b, i) => (
-                      <button key={i} className={'msg-action-btn' + (i > 0 ? ' secondary' : '')}
+                      <button key={i} className="msg-action-btn"
                         disabled={(busy && b.kind !== 'link')
                           || (b.kind === 'handoff' && (persona === 'operator' || handingOff))}
                         title={b.kind === 'handoff' && persona === 'operator' ? 'Вопрос уже передан оператору' : undefined}

@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { getProfile, checkService, confirmService, phoneUrl } from '../stand';
+import SmsNotice from './SmsNotice';
 
 // Подтверждение действия с услугой: цена и условия → нажатие абонента → SMS-код → готово.
 // Это единственное место, где приложение меняет услуги на стенде. Агент сюда не ходит:
@@ -11,6 +12,8 @@ export default function ServiceSheet({ button, onDone, onClose }) {
   const [query, setQuery] = useState(null);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState(0);        // номер показа уведомления «пришло SMS» (0 — скрыто)
+  const hideNotice = useCallback(() => setNotice(0), []);
 
   useEffect(() => {
     getProfile()
@@ -37,6 +40,7 @@ export default function ServiceSheet({ button, onDone, onClose }) {
       setQuery(r);
       setCode('');
       setStep('code');
+      setNotice(Date.now());
     } catch (e) {
       const extra = e.body && e.body.required_rub ? ` Нужно ${e.body.required_rub} ₽, на балансе ${e.body.balance_rub} ₽.` : '';
       setError(e.message + extra);
@@ -61,6 +65,7 @@ export default function ServiceSheet({ button, onDone, onClose }) {
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
+      {notice > 0 && <SmsNotice key={notice} href={phoneUrl()} onClose={hideNotice} />}
       <div className="sheet" onClick={(e) => e.stopPropagation()}>
         {step === 'loading' && <div className="typing"><span /><span /><span /></div>}
 
