@@ -197,9 +197,21 @@ def offer_operator(reason):
                   buttons=[events.handoff_button(f"Не работает интернет. {reason}")])
 
 
-def diagnose_internet(profile):
+def confirmed_diagnosis(profile):
     try:
-        answer = diagnose_profile(profile)
+        return diagnose_profile(profile)
     except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError):
-        answer = None
-    return answer or offer_operator("По данным профиля не удалось подтвердить причину.")
+        return None
+
+
+def diagnose_internet(profile):
+    return confirmed_diagnosis(profile) or offer_operator("По данным профиля не удалось подтвердить причину.")
+
+
+def proactive_hint(profile):
+    answer = confirmed_diagnosis(profile)
+    if answer is None or (isinstance(answer, InternetGuidance) and answer.topic == "apn"):
+        return None
+    return {"title": "Возможны ограничения интернета",
+            "text": "Проверить, почему может не работать мобильный интернет?",
+            "message": "Не работает интернет", "button": "Проверить"}

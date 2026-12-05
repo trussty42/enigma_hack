@@ -37,10 +37,18 @@ export default function App() {
     if (!authed) return;
     setProfile(null);
     setHint(null);
-    loadProfile().then((p) => {
-      if (p) proactiveHint({ profile: p, token: getToken() }).then(setHint).catch(() => {});
-    });
+    loadProfile();
   }, [authed, loadProfile]);
+
+  useEffect(() => {
+    setHint(null);
+    if (!authed || !profile || screen !== 'home') return undefined;
+    let current = true;
+    proactiveHint({ profile, token: getToken() }).then((result) => {
+      if (current) setHint(result);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [authed, profile, screen]);
 
   // Вернулись со страницы оплаты (или из «телефона абонента») — подтягиваем свежий профиль.
   useEffect(() => {

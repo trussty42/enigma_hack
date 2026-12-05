@@ -333,3 +333,30 @@ def test_service_status_after_confirmation_or_cancellation(tmp_path, monkeypatch
         assert reads == [("GET", "/profile", TOKEN)] * 2
     finally:
         tc.__exit__(None, None, None)
+
+
+def test_proactive_hint_reflects_current_profile():
+    from pathlib import Path
+    fixture = Path(__file__).parent / "fixtures/internet_negative_balance.json"
+    profile = json.loads(fixture.read_text())
+    calls = []
+
+    def stand(request):
+        calls.append((request.method, request.url.path, request.headers["Authorization"]))
+        return httpx.Response(200, json=profile)
+
+    tc = client_with_stand(stand)
+    try:
+        def hint():
+            response = tc.post("/chat/proactive", headers={"Authorization": TOKEN})
+            response.raise_for_status()
+            return response.json()
+
+        assert hint()["message"] == "Не работает интернет"
+        profile["billing"]["balance"] = [{"sum": "10"}]
+        assert hint() is None
+        profile.clear()
+        assert hint() is None
+        assert calls == [("GET", "/profile", TOKEN)] * 3
+    finally:
+        tc.__exit__(None, None, None)

@@ -20,7 +20,8 @@ from pydantic import BaseModel, Field
 from . import pipeline
 from .llm import close_llm
 from .contracts import Context, Message
-from .stand import StandClient, subscriber_from_token
+from .rules.internet import proactive_hint
+from .stand import StandClient, StandError, subscriber_from_token
 
 STAND_URL = os.getenv("STAND_URL", "https://hackathon.motivtelecom.ru")
 LOG_DIR = Path(os.getenv("LOG_DIR", "logs"))
@@ -110,9 +111,15 @@ async def chat(body: ChatIn, authorization: str | None = Header(default=None)):
 
 @app.post("/chat/proactive")
 async def proactive(authorization: str | None = Header(default=None)):
-    """Плашка на главной (бонус). ЗАГЛУШКА: вернуть {"title","text","message","button"} или null."""
-    require_token(authorization)
-    return None
+    """Предложить диагностику по свежему профилю абонента."""
+    token = require_token(authorization)
+    try:
+        profile = await app.state.stand.profile(token)
+    except StandError as exc:
+        if exc.status in (401, 403):
+            raise HTTPException(status_code=exc.status, detail="Проверьте вход в приложение") from exc
+        return None
+    return proactive_hint(profile)
 
 
 @app.get("/health")
