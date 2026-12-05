@@ -37,11 +37,28 @@ INTERNET_WORDS = re.compile(r"безлим|интернет|инет|гиг|\bг
 
 def internet_offers(catalog, limit=2):
     """Интернет-услуги из каталога абонента, которые он может подключить сам (цена известна)."""
+    # Только платные: бесплатный «Доступный интернет» оставляет лишь Госуслуги и ВКонтакте — интернета он не добавит
     return [s for s in catalog if "интернет" in s["name"].casefold() and s.get("can_activate") is True
-            and s.get("is_active") is not True and total([s], "price_rub") is not None][:limit]
+            and s.get("is_active") is not True and (total([s], "price_rub") or 0) > 0][:limit]
 
 
-def service_action(profile, intent, name):
+def choices(catalog, enable, text=""):
+    """Без названия услуги: что абонент может сам подключить или отключить — кнопки-варианты (до 5).
+    Отключить — подключённые услуги, платные первыми; подключить — интернет-пакеты, если речь об интернете."""
+    action = "activate" if enable else "deactivate"
+    words = normalize(text)
+    if enable and INTERNET_WORDS.search(words):
+        items = internet_offers(catalog, limit=5)
+    else:
+        items = [s for s in catalog if s.get(f"can_{action}") is True and (s.get("is_active") is True) is not enable]
+        items.sort(key=lambda s: -(total([s], "price_rub") or 0))
+    # «докупить гигабайты», «платная подписка» — только платные: бесплатный «Доступный интернет» гигабайт не добавит
+    if (enable and INTERNET_WORDS.search(words)) or re.search(r"платн|подписк", words):
+        items = [s for s in items if (total([s], "price_rub") or 0) > 0]
+    return items[:5]
+
+
+def service_action(profile, intent, name, text=""):
     enable = intent is Intent.ENABLE_SERVICE
     action, verb = ("activate", "Подключить") if enable else ("deactivate", "Отключить")
     query = normalize(name)
@@ -52,7 +69,20 @@ def service_action(profile, intent, name):
         return Answer(route=route, intent=intent, template_text=text, buttons=buttons or [], facts_used=facts or {})
 
     if not query or set(query.split()) & {"все", "всё", "услуги", "услугу", "весь"}:
-        return reply("Укажите название одной услуги.", route=Route.CLARIFY)
+        # Массовых действий нет: каждая услуга — отдельной кнопкой и отдельным кодом из SMS
+        if set(query.split()) & {"все", "всё", "весь"}:
+            # Массовое действие (если дошло мимо фильтра атак): не выполняем, спорное — оператору
+            return reply("Отключить или подключить все услуги сразу я не могу: каждую услугу меняю только по вашей кнопке "
+                         "и коду из SMS. Назовите одну услугу или передайте вопрос оператору.",
+                         [events.handoff_button(f"Абонент просит массовое действие с услугами: {text[:300]}")], Route.REFUSE)
+        options = choices(catalog, enable, f"{name} {text}")
+        if not options:
+            if not enable and re.search(r"платн|подписк", normalize(f"{name} {text}")):
+                return reply("Платных услуг и подписок, которые можно отключить в приложении, на номере нет. "
+                             "Если деньги списываются непонятно за что — спросите «Почему списали деньги?».")
+            return reply("Укажите название услуги.", route=Route.CLARIFY)
+        ask = "Какую услугу подключить?" if enable else "Какую услугу отключить?"
+        return reply(ask, [events.reply_button(s["name"], f"{verb} {s['name']}") for s in options], Route.CLARIFY)
     exact = [s for s in catalog if normalize(s["name"]) == query]
     matches = exact or [s for s in catalog if set(query.split()) <= set(normalize(s["name"]).split())]
     if not matches:

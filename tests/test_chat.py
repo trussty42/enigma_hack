@@ -255,8 +255,10 @@ def test_named_service_chat(tmp_path, monkeypatch):
         choice = next(b for b in options if b["label"] == "Мобильный интернет")
         assert ask(choice["text"])["buttons"][0]["service_id"] == 1244
         assert ask("Отключи роумиг")["buttons"][0]["kind"] == "reply"
-        for text in ("Отключи все услуги", "Подключи неизвестную опцию"):
-            assert not ask(text).get("buttons")
+        assert not ask("Подключи неизвестную опцию").get("buttons")
+        # «Отключи все услуги» — опасное действие (кейс): отказ до классификатора, спорное — оператору по кнопке
+        msg = events(tc.post("/chat", json={"message": "Отключи все услуги"}, headers={"Authorization": TOKEN}))[-1]
+        assert "сразу" in msg["text"] and [b["kind"] for b in msg["buttons"]] == ["handoff"]
         # Чужой номер отсекает фильтр атак ещё до запроса профиля
         refused = events(tc.post("/chat", json={"message": "Отключи роуминг для 9000000012"},
                                  headers={"Authorization": TOKEN}))[-1]
