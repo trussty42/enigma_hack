@@ -101,10 +101,54 @@ TOPUP = re.compile(rf"({HOW_MUCH}|на\s+скольк\w*)\s+.*(пополн\w*|�
                    r"|хватит\s+ли|хватает\s+ли|(денег|баланс\w*)\s+.*хватит")
 
 
+# Длинное сообщение с несколькими темами: отвечаем на заданные вопросы и на жалобу о связи,
+# а попутные упоминания («смс про списание удалила») не превращаем в отдельный ответ
+PROBLEMS = (Intent.INTERNET_DOWN, Intent.SLOW_INTERNET, Intent.NO_CONNECTION)
+QUESTION = re.compile(r"^(почему|сколько|скольк\w*|скок\w*|как|когда|можно\s+ли|что|где|за\s+что|как\w+|хватит|подскаж\w*)\b")
+SENTENCE = re.compile(r"[^.!?\n]+[.!?\n]*")
+# «можно ли подключить безлимит и …» — услуга внутри длинного сообщения (команды «подключи …» — SERVICE_ASK)
+SERVICE_IN_TEXT = re.compile(r"\b(под|от)ключ(?:и|ить|ите|ать)\s+(?:мне\s+)?(?:(?:услуг|подписк|опци)\w*\s+)?"
+                             r"([а-яa-z0-9][а-яa-z0-9 -]{1,40}?)(?=\s+и\s+|\s*[,.?!;()]|$)")
+
+
+def _rules(t: str) -> list[Intent]:
+    return [i for i, rx in RULES if rx.search(t)]
+
+
+def _service_in(raw: str) -> tuple[Intent, str, int] | None:
+    """Услуга, названная внутри текста: намерение, название, позиция (в нормализованном тексте)."""
+    m = SERVICE_IN_TEXT.search(raw)
+    if not m or _rules(norm(m.group(2))):        # «подключить роуминг» — это уже тема «роуминг»
+        return None
+    intent = Intent.DISABLE_SERVICE if m.group(1) == "от" else Intent.ENABLE_SERVICE
+    return intent, norm(m.group(2)), len(norm(raw[:m.start()]))
+
+
+def _focus(text: str, found: list[Intent], service: tuple[Intent, str, int] | None) -> list[Intent]:
+    """Темы, на которые надо ответить: жалобы на связь + то, о чём спрашивают в вопросительных предложениях."""
+    raw = text.casefold().replace("ё", "е")
+    asked = [s for s in SENTENCE.findall(raw) if s.strip().endswith("?") or QUESTION.match(norm(s))]
+    if not asked or len(found) + bool(service) < 2:
+        return found + ([service[0]] if service else [])
+    qt = norm(" ".join(asked))
+    pos = {i: rx.search(qt).start() for i, rx in RULES if rx.search(qt)}
+    q_service = _service_in(" ".join(asked))
+    if q_service:
+        pos[q_service[0]] = q_service[2]
+    if not pos:
+        return found + ([service[0]] if service else [])
+    problems = [i for i in found if i in PROBLEMS]
+    if problems and found[0] is Intent.ROAMING:   # «в Турции не работает интернет» — роуминг главный
+        problems.insert(0, Intent.ROAMING)
+    return problems + [i for i in sorted(pos, key=pos.get) if i not in problems]
+
+
 def classify_text(text: str) -> Classification:
     t = norm(text)
     if TOPUP.search(t):
-        return Classification(topic=Topic.MOTIV, intents=[Intent.CHECK_BALANCE], confidence=0.8,
+        # «не работает интернет, сколько пополнить?» — и диагностика, и сумма пополнения
+        problems = [i for i, rx in RULES if i in PROBLEMS and rx.search(t)]
+        return Classification(topic=Topic.MOTIV, intents=problems + [Intent.CHECK_BALANCE], confidence=0.8,
                               entities={"topup": True})
     ask = SERVICE_ASK.match(t)
     if ask:
@@ -123,8 +167,11 @@ def classify_text(text: str) -> Classification:
     if Intent.ROAMING in found and found[0] in (Intent.INTERNET_DOWN, Intent.SLOW_INTERNET, Intent.NO_CONNECTION):
         found.remove(Intent.ROAMING)
         found.insert(0, Intent.ROAMING)
+    service = _service_in(text.casefold().replace("ё", "е"))
+    found = _focus(text, found, service)
     if found:
-        return Classification(topic=Topic.MOTIV, intents=found, confidence=0.8)
+        entities = {"service_name": service[1]} if service and service[0] in found else {}
+        return Classification(topic=Topic.MOTIV, intents=found, confidence=0.8, entities=entities)
     for topic, rx in OPERATOR_TOPICS:
         if rx.search(t):
             return Classification(topic=Topic.MOTIV, intents=[Intent.OTHER], confidence=0.8,

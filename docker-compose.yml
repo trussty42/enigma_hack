@@ -1,22 +1,27 @@
-# Запуск одной командой (из папки team-kit): cp .env.example .env  (впишите доступ команды)  &&  docker compose up --build
+# Запуск одной командой из корня репозитория:  docker compose up
+# Перед первым запуском: cp .env.example .env и впишите доступ команды (CLIENT_ID, CLIENT_SECRET, GIGACHAT_CREDENTIALS).
 # Приложение: http://localhost:3000   Агент: http://localhost:8000/docs   Прокси модели: http://localhost:8090
+# pull_policy: build — образы пересобираются при каждом `docker compose up` (из кеша — быстро),
+# поэтому после git pull не останется старый агент или старое приложение.
 services:
   app:
     build:
-      context: ./app
+      context: ./team-kit/app
       args:
-        REACT_APP_STAND_URL: ${STAND_URL}
-        REACT_APP_CLIENT_ID: ${CLIENT_ID}
-        REACT_APP_CLIENT_SECRET: ${CLIENT_SECRET}
+        REACT_APP_STAND_URL: ${STAND_URL:-https://hackathon.motivtelecom.ru}
+        REACT_APP_CLIENT_ID: ${CLIENT_ID:-}
+        REACT_APP_CLIENT_SECRET: ${CLIENT_SECRET:-}
         # Адрес агента так, как его видит БРАУЗЕР (не имя сервиса в docker-сети)
         REACT_APP_AGENT_URL: ${AGENT_PUBLIC_URL:-http://localhost:8000/chat}
+    pull_policy: build
     ports: ["3000:80"]
     depends_on: [agent]
 
-  agent:   # агент команды (../agent)
-    build: ../agent
+  agent:   # агент команды (./agent)
+    build: ./agent
+    pull_policy: build
     environment:
-      STAND_URL: ${STAND_URL}
+      STAND_URL: ${STAND_URL:-https://hackathon.motivtelecom.ru}
       LLM_BASE_URL: ${LLM_BASE_URL:-http://gpt2giga:8090/v1}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-GigaChat-2}
@@ -29,14 +34,15 @@ services:
       LLM_PRICE_OUT_PER_1M: ${LLM_PRICE_OUT_PER_1M:-0}
       LOG_DIR: /srv/logs
     volumes:
-      - ../logs:/srv/logs
+      - ./logs:/srv/logs
     ports: ["8000:8000"]
     depends_on: [gpt2giga]
 
   gpt2giga:   # OpenAI-совместимый прокси к GigaChat (docs/BRIEFING.md, раздел 13.1)
-    build: ../infra/gpt2giga
+    build: ./infra/gpt2giga
+    pull_policy: build
     environment:
-      GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS}
+      GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS:-}
       GIGACHAT_SCOPE: ${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}
       GIGACHAT_MODEL: ${LLM_MODEL:-GigaChat-2}
       GIGACHAT_VERIFY_SSL_CERTS: "True"

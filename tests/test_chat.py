@@ -29,7 +29,7 @@ def test_first_event_is_status_and_answer_follows(tmp_path, monkeypatch):
     evs = events(r)
     assert r.status_code == 200
     assert evs[0]["type"] == "status"
-    assert evs[-1]["type"] == "message" and len(evs[-1]["buttons"]) == 7
+    assert evs[-1]["type"] == "message" and len(evs[-1]["buttons"]) == 3
     assert evs[-1]["buttons"][-1]["label"] == "Нет моего вопроса"
     log = json.loads((tmp_path / "dialogs.jsonl").read_text(encoding="utf-8").splitlines()[0])
     assert log["route"] == "clarify" and "Bearer" not in json.dumps(log)

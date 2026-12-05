@@ -80,4 +80,4 @@ def test_other_question(monkeypatch, tmp_path, text):
 def test_topic_menu_ends_with_other_question(monkeypatch, tmp_path):
     evs, _ = chat(monkeypatch, tmp_path, "Здравствуйте")
     labels = [b["label"] for b in evs[-1]["buttons"]]
-    assert labels[-1] == "Нет моего вопроса" and "Роуминг" in labels and len(labels) == 7
+    assert labels[-1] == "Нет моего вопроса" and "Не работает интернет" in labels and len(labels) == 3

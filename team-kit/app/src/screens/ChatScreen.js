@@ -61,7 +61,11 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
   const push = (m) => setMessages((prev) => [...prev, { id: nid(), time: now(), ...m }]);
   const patch = (id, fn) => setMessages((prev) => prev.map((m) => (m.id === id ? fn(m) : m)));
 
+  const [handingOff, setHandingOff] = useState(false); // идёт передача оператору — повторно не жмём
+
   const doHandoff = async (ev) => {
+    if (handingOff || persona === 'operator') return;
+    setHandingOff(true);
     const question = ev.question || messagesRef.current.find((m) => m.role === 'user')?.text || '';
     try {
       const r = await handoff({ summary: ev.summary || '', question, checked: ev.checked || null, intent: ev.intent || null });
@@ -69,6 +73,8 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
       push({ role: 'assistant', system: true, text: `${r.message} Номер обращения: **${r.ticket_id}**.` });
     } catch (e) {
       push({ role: 'assistant', error: true, text: `Не удалось передать оператору: ${e.message}` });
+    } finally {
+      setHandingOff(false);
     }
   };
 
@@ -215,7 +221,10 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
                   <div className="msg-actions-row">
                     {m.buttons.map((b, i) => (
                       <button key={i} className={'msg-action-btn' + (i > 0 ? ' secondary' : '')}
-                        disabled={busy && b.kind !== 'link'} onClick={() => onButton(b)}>
+                        disabled={(busy && b.kind !== 'link')
+                          || (b.kind === 'handoff' && (persona === 'operator' || handingOff))}
+                        title={b.kind === 'handoff' && persona === 'operator' ? 'Вопрос уже передан оператору' : undefined}
+                        onClick={() => onButton(b)}>
                         {b.label}
                       </button>
                     ))}

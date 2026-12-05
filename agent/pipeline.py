@@ -43,20 +43,18 @@ FIRST_STATUS = "Смотрю ваш вопрос…"
 SLOW_ADVICE = ("По данным профиля ограничений не видно: пакет не исчерпан, баланс в порядке. Скорость зависит от "
                "покрытия в месте, где вы находитесь: перезагрузите телефон или включите и выключите авиарежим. "
                "Если не поможет — проверьте точку доступа (APN) в настройках мобильной сети.")
-TOP_TOPICS = [
+# В ответе «уточните вопрос» — только 3 подсказки: остальные темы — в меню частых вопросов у поля ввода (приложение)
+CLARIFY_TOPICS = [
     ("Баланс и остатки", "Сколько у меня денег и гигабайт?"),
     ("Не работает интернет", "Не работает интернет"),
-    ("Почему списали деньги?", "Почему списали деньги?"),
-    ("Сколько пополнить?", "Сколько нужно пополнить, чтобы хватило?"),
-    ("Мой тариф", "Какой у меня тариф?"),
-    ("Роуминг", "Как работает роуминг?"),
     ("Нет моего вопроса", "Нет моего вопроса"),
 ]
 # Кнопка «Нет моего вопроса» и её синонимы: просим описать своими словами, оператор — под рукой
 OTHER_QUESTION = {"нет моего вопроса", "нет нужного вопроса", "другой вопрос", "моего вопроса нет", "у меня другой вопрос"}
 
 
-REFUND = re.compile(r"верн\w*|возврат\w*")
+# «верните», «вернуть деньги», «возврат»; но не «вернулась из поездки»
+REFUND = re.compile(r"\bверн(?:и|ите|уть|ете|ет|у)\b|\bвозврат\w*")
 
 ACCOUNT_QUESTIONS = {
     "баланс": Intent.CHECK_BALANCE, "какой у меня баланс": Intent.CHECK_BALANCE,
@@ -149,21 +147,118 @@ def route(cls: Classification) -> Route:
     return Route.SOLVE
 
 
+# --- несколько вопросов в одном сообщении -----------------------------------
+# «почему не работает интернет и сколько денег на счету?» — отвечаем на каждый вопрос по очереди (до трёх тем)
+MAX_TOPICS = 3
+MIN_WORDS_FOR_SPLIT = 8          # «почему списали за роуминг» — одна тема, а не две
+FALLBACK_TEXT = "С этим вопросом лучше поможет оператор — передам ему ваш вопрос и данные номера."
+# Какие строки карточки показать, если тема — не первая в ответе
+CARD_ROWS = {Intent.CHECK_BALANCE: ("Баланс",), Intent.PACKAGE_LIMIT: ("Интернет", "Минуты", "Сообщения"),
+             Intent.TARIFF_INFO: ("Тариф", "Абонплата"), Intent.CHARGE_DATE: ("Следующее списание", "Абонплата")}
+# Уточнения, которые относятся к конкретной теме
+TOPIC_ENTITIES = {Intent.CHECK_BALANCE: ("topup",), Intent.ENABLE_SERVICE: ("service_name",),
+                  Intent.DISABLE_SERVICE: ("service_name",), Intent.DISPUTE_CHARGE: ("refund",),
+                  Intent.NO_CONNECTION: ("call_detail",)}
+SINGLE_ANSWER = ("other_question", "my_number", "service_info", "operator_topic", "operator")
+# «уже третий раз пишу, никто не отвечает» — сначала извиниться
+REPEATED = re.compile(r"\w+\s+раз\s+пиш|никто\s+не\s+отвеча|не\s+отвечает\s+никто|сколько\s+можно|не\s+достуч")
+APOLOGY = "Извините, что пришлось ждать ответа."
+
+
+def split_topics(ctx: Context, cls: Classification, rt: Route) -> bool:
+    return (rt is Route.SOLVE and len(cls.intents) > 1 and cls.intents[0] is not Intent.ROAMING
+            and not any(cls.entities.get(k) for k in SINGLE_ANSWER)
+            and len(norm(ctx.text).split()) >= MIN_WORDS_FOR_SPLIT)
+
+
+def topic_text(answer: Answer, intent: Intent) -> str:
+    """Текст ответа по теме; карточка — короткой строкой с нужными полями."""
+    text = answer.template_text or ""
+    if answer.card:
+        wanted = CARD_ROWS.get(intent)
+        rows = [r for r in answer.card.get("rows") or []
+                if (wanted is None or r.get("label") in wanted) and r.get("value") not in (None, "Нет данных")]
+        if intent is Intent.CHECK_BALANCE:
+            line = "; ".join(f"Сейчас на счёте {r['value']}" for r in rows)
+        else:
+            line = "; ".join(f"{r['label']}: {r['value']}" for r in rows)
+        text = (line + "." if line else "") + (" " + text if text and line else text)
+    return text
+
+
+async def handle_topics(ctx: Context, cls: Classification, profile: dict[str, Any], step: Step,
+                        stand: StandClient) -> Answer:
+    """Ответ на каждую тему отдельным абзацем; кнопки и проверенные числа — из ответов по темам."""
+    answers: list[tuple[Intent, Answer]] = []
+    for intent in cls.intents[:MAX_TOPICS]:
+        entities = {k: v for k, v in cls.entities.items() if k in TOPIC_ENTITIES.get(intent, ())}
+        sub = Classification(topic=cls.topic, intents=[intent], confidence=cls.confidence, entities=entities,
+                             stage=cls.stage)
+        answers.append((intent, await handle_one(ctx, sub, Route.SOLVE, profile, step, stand)))
+    main = answers[0][1]
+    parts: list[str] = []
+    buttons: list[dict[str, Any]] = []
+    facts: dict[str, Any] = {}
+    unanswered = False
+    for n, (intent, answer) in enumerate(answers):
+        facts.update(answer.facts_used)
+        buttons += answer.buttons
+        if n and answer.handoff:          # оператор по второй теме — кнопкой, а не сразу
+            buttons.append(ev.handoff_button(answer.handoff.get("summary", ""), "Позвать оператора"))
+        text = answer.template_text if n == 0 else topic_text(answer, intent)
+        if text == FALLBACK_TEXT:
+            unanswered = True
+            continue
+        so_far = "\n".join(parts)
+        if n and answer.card and all(str(r.get("value")) in so_far for r in answer.card.get("rows") or []
+                                     if r.get("label") in CARD_ROWS.get(intent, ())):
+            continue                       # баланс уже назван в ответе про интернет
+        if text:
+            parts.append(text)
+    if unanswered:
+        parts.append("По остальному подскажет оператор — передам ему ваш вопрос и данные номера.")
+        buttons.append(ev.handoff_button(support.summary(profile, ctx.text)))
+    handoffs = [b for b in buttons if b.get("kind") == "handoff"]
+    seen: set[tuple[str, str]] = set()
+    unique = []
+    for b in buttons:
+        key = (str(b.get("kind")), str(b.get("label")))
+        if b.get("kind") != "handoff" and key not in seen:
+            seen.add(key)
+            unique.append(b)
+    if len(handoffs) == 1:
+        unique.append(handoffs[0])
+    elif handoffs:                     # одна кнопка оператора с резюме по всем темам
+        unique.append(ev.handoff_button(support.summary(profile, ctx.text, *[h.get("summary", "") for h in handoffs])))
+    return Answer(route=main.route, intent=main.intent, template_text="\n\n".join(parts), facts_used=facts,
+                  card=main.card if not main.template_text else None, buttons=unique[:4], handoff=main.handoff)
+
+
 async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str, Any], step: Step, stand: StandClient) -> Answer:
-    """ЗАГЛУШКА (Дмитрий, Данил): ответы по маршруту. Обработчики намерений подключаются сюда."""
+    if split_topics(ctx, cls, rt):
+        answer = await handle_topics(ctx, cls, profile, step, stand)
+    else:
+        answer = await handle_one(ctx, cls, rt, profile, step, stand)
+    if rt is Route.SOLVE and REPEATED.search(norm(ctx.text)) and answer.template_text:
+        answer.template_text = f"{APOLOGY} {answer.template_text}"
+    return answer
+
+
+async def handle_one(ctx: Context, cls: Classification, rt: Route, profile: dict[str, Any], step: Step, stand: StandClient) -> Answer:
+    """Ответ по маршруту на одну тему (первую в cls.intents)."""
     if rt is Route.BOUNDARY:
         return Answer(route=rt, template_text="Я помогаю с услугами Мотива. Могу подсказать по тарифу, связи или списаниям.")
     if rt is Route.CLARIFY and cls.entities.get("vague") and re.search(r"оператор|специалист|человек|сотрудник",
                                                                        ctx.text.casefold()):
         return Answer(route=rt, template_text="Подскажите, с каким вопросом, — так оператор поможет быстрее. "
                                               "Или выберите тему:",
-                      buttons=[ev.reply_button(label, text) for label, text in TOP_TOPICS[:-1]]
+                      buttons=[ev.reply_button(label, text) for label, text in CLARIFY_TOPICS[:-1]]
                       + [ev.handoff_button(f"Абонент просит специалиста. Сообщение: {ctx.text[:300]}", "Позвать оператора")])
     if rt is Route.CLARIFY:
         return Answer(
             route=rt,
             template_text="Подскажите, с чем помочь? Выберите тему или опишите вопрос своими словами.",
-            buttons=[ev.reply_button(label, text) for label, text in TOP_TOPICS],
+            buttons=[ev.reply_button(label, text) for label, text in CLARIFY_TOPICS],
         )
     intent = cls.intents[0] if cls.intents else Intent.OTHER
     if cls.entities.get("other_question") is True:
@@ -238,7 +333,7 @@ async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str
         return answer
     await step("Готовлю ответ…")
     return Answer(route=Route.SOLVE, intent=intent,
-                  template_text="С этим вопросом лучше поможет оператор — передам ему ваш вопрос и данные номера.",
+                  template_text=FALLBACK_TEXT,
                   buttons=[ev.handoff_button(support.summary(profile, ctx.text))])
 
 
