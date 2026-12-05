@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { runAgent } from '../agent';
 import { getToken, handoff, withToken } from '../stand';
-import { IconBack, IconBot, IconSend, IconCopy, IconCheck } from '../icons';
+import { IconBack, IconBot, IconSend, IconCopy, IconCheck, IconTopics } from '../icons';
 import Hourglass from '../components/Hourglass';
 import ServiceSheet from '../components/ServiceSheet';
 import TopUpSheet from '../components/TopUpSheet';
@@ -50,6 +50,7 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
   const [topUp, setTopUp] = useState(null);         // кнопка пополнения { kind: 'topup', amount }
   const [sheet, setSheet] = useState(null);         // кнопка услуги, для которой открыт диалог подтверждения
   const [copiedId, setCopiedId] = useState(null);
+  const [topicsOpen, setTopicsOpen] = useState(false); // меню частых вопросов над полем ввода
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const endRef = useRef(null);
@@ -75,6 +76,7 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
     const text = (raw !== undefined ? raw : input).trim();
     if (!text || busy) return;
     setInput('');
+    setTopicsOpen(false);
     const history = messagesRef.current
       .filter((m) => !m.steps && !m.system && (m.role === 'user' || m.role === 'assistant'))
       .map((m) => ({ role: m.role, content: asHistoryText(m) }))
@@ -152,7 +154,7 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
     setTimeout(() => setCopiedId(null), 1500);
   };
 
-  const clear = () => { setMessages([]); setPersona('assistant'); setInput(''); };
+  const clear = () => { setMessages([]); setPersona('assistant'); setInput(''); setTopicsOpen(false); };
 
   return (
     <>
@@ -237,7 +239,24 @@ export default function ChatScreen({ seed, onConsumeSeed, onBack, onProfileChang
         <div ref={endRef} />
       </div>
 
+      {topicsOpen && messages.length > 0 && (
+        <div className="topics-panel" id="topics-panel">
+          <div className="topics-tt">Частые вопросы</div>
+          <div className="chips">
+            {SUGGESTED.map(([label, text]) => (
+              <button key={label} className="chip" disabled={busy} onClick={() => send(text)}>{label}</button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="inputbar">
+        {messages.length > 0 && (
+          <button className={'topics-btn' + (topicsOpen ? ' open' : '')} onClick={() => setTopicsOpen((v) => !v)}
+            aria-label="Частые вопросы" aria-expanded={topicsOpen} aria-controls="topics-panel">
+            <IconTopics />
+          </button>
+        )}
         <input type="text" value={input} onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && send()} placeholder="Задайте свой вопрос" />
         <button className="send-btn" disabled={!input.trim() || busy} onClick={() => send()} aria-label="Отправить">
