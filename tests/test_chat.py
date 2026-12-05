@@ -1,6 +1,7 @@
 """Сквозной тест каркаса: стенд подменён, сеть не нужна."""
 import json
 
+import pytest
 import httpx
 from fastapi.testclient import TestClient
 
@@ -42,9 +43,13 @@ def test_health():
     assert TestClient(app_module.app).get("/health").json() == {"ok": True}
 
 
-def test_internet_chat_with_local_profile(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fixture_name,expected_buttons", [
+    ("internet_fee_unpaid.json", [("topup", 190.01)]),
+    ("internet_exhausted.json", [("service", 1249), ("service", 1740)]),
+])
+def test_internet_chat_with_local_profile(tmp_path, monkeypatch, fixture_name, expected_buttons):
     from pathlib import Path
-    profile = json.loads((Path(__file__).parent / "fixtures/internet_fee_unpaid.json").read_text())
+    profile = json.loads((Path(__file__).parent / "fixtures" / fixture_name).read_text())
     calls = []
 
     def fixture_stand(request):
@@ -59,7 +64,8 @@ def test_internet_chat_with_local_profile(tmp_path, monkeypatch):
         assert response.headers["content-type"].startswith("text/event-stream")
         stream = events(response)
         assert stream[0]["type"] == "status"
-        assert stream[-1]["buttons"][0]["amount"] == 190.01
+        buttons = stream[-1]["buttons"]
+        assert [(b["kind"], b.get("amount", b.get("service_id"))) for b in buttons] == expected_buttons
         assert calls == [("GET", "/profile", TOKEN)]
     finally:
         tc.__exit__(None, None, None)

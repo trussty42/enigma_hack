@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 import unittest
-from agent.rules.internet import diagnose_internet, unpaid_fee
+from agent.rules.internet import diagnose_internet, diagnose_empty_package
 
 HERE = Path(__file__).resolve().parent
 
@@ -18,15 +18,26 @@ class InternetTests(unittest.TestCase):
 
     def test_fee_status_required(self):
         del self.profile["roaming"]["status_id"]
-        self.assertIsNone(unpaid_fee(self.profile))
+        self.assertIn("Пакет интернета исчерпан", diagnose_internet(self.profile).template_text)
 
     def test_higher_priority_conditions(self):
         self.profile["regional_restriction"] = True
-        self.assertIsNone(unpaid_fee(self.profile))
+        self.assertIsNone(diagnose_empty_package(self.profile))
         self.profile["regional_restriction"] = False
         self.profile["billing"]["services"]["ownTariffService"].append({"id": 2208})
-        self.assertIsNone(unpaid_fee(self.profile))
+        self.assertIsNone(diagnose_empty_package(self.profile))
 
     def test_topup_above_limit(self):
         self.profile["payment_limit"]["left_rub"] = "190"
-        self.assertEqual(unpaid_fee(self.profile).buttons[0]["kind"], "handoff")
+        self.assertEqual(diagnose_empty_package(self.profile).buttons[0]["kind"], "handoff")
+
+    def test_exhausted_package_uses_only_available_offers(self):
+        profile = json.loads((HERE / "fixtures/internet_exhausted.json").read_text())
+        reply = diagnose_internet(profile)
+        self.assertIn("12.12.2026", reply.template_text)
+        self.assertEqual([b["service_id"] for b in reply.buttons], [1249, 1740])
+        self.assertIn("230", reply.buttons[1]["label"])
+        profile["available_services"][1]["can_activate"] = False
+        self.assertEqual([b["service_id"] for b in diagnose_internet(profile).buttons], [1249])
+        profile["billing"]["resourcePack"].append({"unit_name": "Гб", "volume": "1"})
+        self.assertIsNone(diagnose_empty_package(profile))
