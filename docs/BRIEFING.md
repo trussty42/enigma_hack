@@ -768,9 +768,21 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=password -d username=900000000
 - Агент тогда настраивается так: `LLM_BASE_URL=http://gpt2giga:8090/v1`, `LLM_API_KEY=` (пусто или ключ прокси), `LLM_MODEL=<модель>`.
 - В `docker-compose.yml` — отдельный сервис `gpt2giga`, агент ходит к нему по имени сервиса.
 
-**Модели** ⚠️ (сверить через `GET /models` после получения токена): линейка GigaChat 2 — `GigaChat-2` (Lite), `GigaChat-2-Pro`, `GigaChat-2-Max`;
-в старых примерах встречаются `GigaChat`, `GigaChat-Pro`, `GigaChat-Max`. По совету организаторов начинаем с **Lite**, Pro/Max — только для
-ступени 2 классификатора или резюме, если Lite не справится (и это надо обосновать в экономике).
+**Модели.** ✅ **Решение команды: основная модель — `GigaChat-2`** (Lite-вариант линейки GigaChat 2; доступ по ключу
+физлица проверен, `GET /models` отвечает). Остальные варианты линейки — `GigaChat-2-Pro`, `GigaChat-2-Max`; в старых примерах встречаются
+`GigaChat`, `GigaChat-Pro`, `GigaChat-Max`. Pro/Max подключаем только точечно (ступень 2 классификатора, резюме оператору),
+если `GigaChat-2` не дотягивает по эвалам, — и обосновываем это в экономике. Модель задаётся одной переменной `LLM_MODEL`.
+
+**Проверенный рабочий пример** (Python SDK `gigachat`, Windows, ключ физлица): SDK сам получает и обновляет токен;
+в `credentials` передаётся **ключ авторизации**, а не `access_token`; сертификат — через `ca_bundle_file`:
+```python
+from gigachat import GigaChat
+giga = GigaChat(credentials=os.getenv("GIGACHAT_CREDENTIALS"), scope="GIGACHAT_API_PERS",
+                ca_bundle_file="certs/russian_trusted_root_ca.pem", model="GigaChat-2")
+print([m.id for m in giga.get_models().data])
+```
+Частые ошибки: `CERTIFICATE_VERIFY_FAILED` → не передан сертификат из `certs/`; `400` на `/api/v2/oauth` → пустой/неверный ключ
+(не та переменная в `.env`, кавычки/пробелы, Client Secret вместо ключа авторизации) или не тот `scope`.
 
 **Ограничения, которые ⚠️ нужно проверить** (влияют на скорость и метрики):
 - лимит параллельных запросов для физлиц (по памяти — очень низкий, порядка **одного потока**) → на защите и при прогоне эвалов запросы встанут в очередь.
