@@ -13,7 +13,7 @@ services:
     ports: ["3000:80"]
     depends_on: [agent]
 
-  agent:   # агент команды (../agent); пример организаторов остался в ./agent-example
+  agent:   # агент команды (../agent)
     build: ../agent
     environment:
       STAND_URL: ${STAND_URL}

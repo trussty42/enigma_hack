@@ -8,7 +8,7 @@ HERE = Path(__file__).resolve().parent
 
 class InternetTests(unittest.TestCase):
     def setUp(self):
-        self.profile = json.loads((HERE / "fixtures/internet_fee_unpaid.json").read_text())
+        self.profile = json.loads((HERE / "fixtures/internet_fee_unpaid.json").read_text(encoding="utf-8"))
 
     def test_exact_amount(self):
         reply = diagnose_internet(self.profile)
@@ -32,7 +32,7 @@ class InternetTests(unittest.TestCase):
         self.assertEqual(diagnose_profile(self.profile).buttons[0]["kind"], "handoff")
 
     def test_exhausted_package_uses_only_available_offers(self):
-        profile = json.loads((HERE / "fixtures/internet_exhausted.json").read_text())
+        profile = json.loads((HERE / "fixtures/internet_exhausted.json").read_text(encoding="utf-8"))
         reply = diagnose_internet(profile)
         self.assertIn("12.12.2026", reply.template_text)
         self.assertEqual([b["service_id"] for b in reply.buttons], [1249, 1740])
@@ -43,7 +43,7 @@ class InternetTests(unittest.TestCase):
         self.assertEqual(diagnose_internet(profile).buttons[0]["amount"], 35.40)
 
     def test_negative_balance(self):
-        profile = json.loads((HERE / "fixtures/internet_negative_balance.json").read_text())
+        profile = json.loads((HERE / "fixtures/internet_negative_balance.json").read_text(encoding="utf-8"))
         reply = diagnose_internet(profile)
         self.assertIn("35,40 ₽", reply.template_text)
         self.assertEqual(reply.buttons[0]["amount"], 35.40)
