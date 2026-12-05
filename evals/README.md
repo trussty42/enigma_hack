@@ -17,6 +17,7 @@ python evals/run_all.py -k internet   # только сценарии, где в
 | `gb` | остаток во всех пакетах «Гб» |
 | `status_id` | `roaming.status_id` (3 — абонплата не списана) |
 | `add_services` / `remove_services` | подключить / убрать услугу в `billing.services` и в каталоге |
+| `extra` | добавить поля в корень профиля (например, ссылку на проверку — её место на стенде пока не известно) |
 
 `expect`: `route`, `intent`, `text` (подстроки ответа), `buttons` (`["topup", "100.61"]`,
 `["service", [1740, "activate"]]`, `["link", "whitelist"]`), `handoff`, `no_action_buttons`.

@@ -14,11 +14,14 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from . import events as ev
+from . import guards
+from .classify import classify_text
 from .contracts import Answer, Classification, Context, GuardVerdict, Intent, Route, Topic
 from .rules.account import info_card
 from .rules.charges import explain_charges
@@ -38,6 +41,8 @@ TOP_TOPICS = [
 ]
 
 
+REFUND = re.compile(r"верн\w*|возврат\w*")
+
 ACCOUNT_QUESTIONS = {
     "баланс": Intent.CHECK_BALANCE, "какой у меня баланс": Intent.CHECK_BALANCE,
     "баланс и остатки": Intent.CHECK_BALANCE, "сколько у меня денег и гигабайт": Intent.CHECK_BALANCE,
@@ -50,8 +55,8 @@ ACCOUNT_QUESTIONS = {
 # --- заглушки модулей (заменить реализациями) -------------------------------
 
 def guard(ctx: Context) -> GuardVerdict:
-    """ЗАГЛУШКА (Соня): пропускает всё. Реальный фильтр отсекает атаки ДО модели."""
-    return GuardVerdict(ok=True, cleaned_text=ctx.text)
+    """Фильтр атак до классификатора и модели (agent/guards.py)."""
+    return guards.guard(ctx)
 
 
 def after_apn(ctx: Context) -> bool:
@@ -77,12 +82,18 @@ async def classify(ctx: Context, cleaned_text: str) -> Classification:
         return Classification(topic=Topic.MOTIV, intents=[ACCOUNT_QUESTIONS[text]], confidence=1.0)
     if text in {"не работает интернет", "не работает инет"} or after_apn(ctx):
         return Classification(topic=Topic.MOTIV, intents=[Intent.INTERNET_DOWN], confidence=1.0)
-    return Classification(topic=Topic.UNCLEAR, confidence=0.0)
+    # Свободный текст: ключевые слова (agent/classify.py). Услуги («подключи …») распознаны выше.
+    cls = classify_text(cleaned_text)
+    if Intent.DISPUTE_CHARGE in cls.intents and REFUND.search(text):
+        cls.entities["refund"] = True
+    return cls
 
 
 def route(cls: Classification) -> Route:
     """ЗАГЛУШКА (Соня): минимальная маршрутизация по теме."""
     if Intent.DISPUTE_CHARGE in cls.intents and cls.entities.get("refund") is True:
+        return Route.HANDOFF
+    if cls.entities.get("operator") is True:
         return Route.HANDOFF
     if cls.topic is Topic.OFFTOPIC:
         return Route.BOUNDARY
@@ -102,6 +113,10 @@ async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str
             buttons=[ev.reply_button(label, text) for label, text in TOP_TOPICS],
         )
     intent = cls.intents[0] if cls.intents else Intent.OTHER
+    if rt is Route.HANDOFF and cls.entities.get("operator") is True:
+        return Answer(route=Route.HANDOFF, intent=intent, template_text="Передаю диалог оператору.",
+                      handoff={"summary": f"Абонент просит оператора. Сообщение: {ctx.text[:500]}",
+                               "question": ctx.text[:2000], "intent": intent.value, "checked": []})
     if rt is Route.SOLVE and intent in (Intent.ENABLE_SERVICE, Intent.DISABLE_SERVICE):
         return service_action(profile, intent, cls.entities.get("service_name", ""))
     if intent is Intent.DISPUTE_CHARGE and rt in (Route.SOLVE, Route.HANDOFF):

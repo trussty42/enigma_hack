@@ -33,8 +33,12 @@ def diagnose_profile(profile):
         elif blocked not in (True, 1, "1"):
             return None
     if active.intersection({2207, 2208}):
-        return guidance("cooling", "Для SIM действует период охлаждения. "
-                        "Чтобы восстановить мобильный интернет, пройдите проверку.")
+        answer = guidance("cooling", "Для SIM действует период охлаждения. "
+                          "Чтобы восстановить мобильный интернет, пройдите проверку.")
+        url = captcha_url(profile)
+        if url:
+            answer.buttons = [events.link_button("Пройти проверку", url)]
+        return answer
 
     volumes = [number(p["volume"]) for p in billing["resourcePack"]
                if p["unit_name"].casefold() == "гб"]
@@ -90,6 +94,28 @@ KB_QUERIES = {"regional": "белые списки перечень доступ
               "apn": "настройки точки доступа APN мобильный интернет"}
 
 
+COOLING_HOW = ("Ссылка на проверку (капчу) приходит в SMS от отправителя MOTIV. Откройте её через мобильную сеть: "
+               "Wi-Fi и VPN на время проверки выключите.")
+CAPTCHA_KEYS = ("captcha", "капч", "verif", "check", "провер", "cooling", "охлажд")
+
+
+def captcha_url(profile, path=""):
+    """Ссылка на проверку из профиля, если стенд её отдаёт: https-строка под ключом про капчу/проверку."""
+    if isinstance(profile, dict):
+        for key, value in profile.items():
+            found = captcha_url(value, f"{path}/{key}".casefold())
+            if found:
+                return found
+    elif isinstance(profile, list):
+        for value in profile:
+            found = captcha_url(value, path)
+            if found:
+                return found
+    elif isinstance(profile, str) and profile.startswith("https://") and any(k in path for k in CAPTCHA_KEYS):
+        return profile.strip()
+    return None
+
+
 @dataclass
 class InternetGuidance(Answer):
     topic: str = ""
@@ -101,6 +127,9 @@ def guidance(topic, text):
 
 def add_guidance(answer, articles):
     """Ищем инструкцию или целевую ссылку в тематическом фрагменте самой базы."""
+    if answer.topic == "cooling" and any(b.get("kind") == "link" for b in answer.buttons or []):
+        return   # ссылка на проверку уже взята из профиля
+    sms_captcha = False
     markers = {"regional": ("белый список", "белые списки", "доступных сервис"),
                "cooling": ("охлажден", "капч"), "apn": ("apn", "точк")}
     for article in articles:
@@ -113,6 +142,8 @@ def add_guidance(answer, articles):
                 answer.template_text += "\n" + content
                 break
         else:
+            low = content.casefold()
+            sms_captcha |= answer.topic == "cooling" and "капч" in low and bool(re.search(r"смс|\bsms", low))
             for line in content.splitlines():
                 cues = ("список", "сервис", "перечень") if answer.topic == "regional" else ("проверк", "капч")
                 if not any(cue in line.casefold() for cue in cues):
@@ -125,6 +156,11 @@ def add_guidance(answer, articles):
                     return
     if answer.topic == "apn":
         answer.buttons = [events.reply_button("Не помогло")]
+    elif sms_captcha:
+        # База знаний подтверждает: капча приходит в SMS. Своей ссылки у агента нет — объясняем, как пройти.
+        answer.template_text += " " + COOLING_HOW
+        answer.buttons = [events.handoff_button("Период охлаждения SIM: SMS с проверкой не пришла или не открывается.",
+                                                label="SMS не пришла — позвать оператора")]
     else:
         answer.template_text += " Сейчас нет подтверждённой ссылки."
         answer.buttons = [events.handoff_button(answer.template_text)]

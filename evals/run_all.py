@@ -77,6 +77,7 @@ def build_profile(spec: dict) -> dict:
                 pack["volume"] = spec["gb"]
     if "status_id" in spec:
         p["roaming"]["status_id"] = spec["status_id"]
+    p.update(copy.deepcopy(spec.get("extra", {})))   # поля, которых нет в базовом профиле
     for sid in spec.get("remove_services", []):
         b["services"]["service"] = [s for s in b["services"]["service"] if s["id"] != sid]
         set_catalog(p, sid, is_active=False, can_activate=True, can_deactivate=False)
