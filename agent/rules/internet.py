@@ -117,10 +117,11 @@ def add_guidance(answer, articles):
                 cues = ("список", "сервис", "перечень") if answer.topic == "regional" else ("проверк", "капч")
                 if not any(cue in line.casefold() for cue in cues):
                     continue
-                urls = re.findall(r"""https://[^\s<>()\[\]"']+""", line)
+                # dict.fromkeys: одна и та же ссылка может стоять в строке дважды («url (url)»)
+                urls = list(dict.fromkeys(u.rstrip(".,;") for u in re.findall(r"""https://[^\s<>()\[\]"']+""", line)))
                 if len(urls) == 1:
                     label = "Список доступных сервисов" if answer.topic == "regional" else "Пройти проверку"
-                    answer.buttons = [events.link_button(label, urls[0].rstrip(".,;"))]
+                    answer.buttons = [events.link_button(label, urls[0])]
                     return
     if answer.topic == "apn":
         answer.buttons = [events.reply_button("Не помогло")]
