@@ -31,7 +31,8 @@ from .rules.charges import explain_charges
 from .rules.services import classify_service, find_mentioned, service_action, service_info
 from .rules import support
 from .classify import VAGUE, norm
-from .rules.internet import APN_ADVICE, KB_QUERIES, InternetGuidance, add_guidance, diagnose_internet
+from .rules.internet import (APN_ADVICE, COOLING_HOW_Q, KB_QUERIES, InternetGuidance, add_guidance, cooling_help,
+                             diagnose_internet)
 from .stand import StandClient, StandError
 
 log = logging.getLogger("agent.pipeline")
@@ -55,6 +56,10 @@ OTHER_QUESTION = {"нет моего вопроса", "нет нужного в�
 
 # «верните», «вернуть деньги», «возврат»; но не «вернулась из поездки»
 REFUND = re.compile(r"\bверн(?:и|ите|уть|ете|ет|у)\b|\bвозврат\w*")
+
+# «а за что?», «и сколько?», «не помогло», «всё равно не работает» — продолжение прошлого вопроса
+FOLLOW_UP = re.compile(r"^(а|и|но|ну|тогда|еще|ещ[её])\b|не\s+помог\w*|не\s+получил\w*|вс[её]\s+равно|"
+                       r"\bтоже\b|\bопять\b|\bснова\b|то\s+же\s+самое")
 
 ACCOUNT_QUESTIONS = {
     "баланс": Intent.CHECK_BALANCE, "какой у меня баланс": Intent.CHECK_BALANCE,
@@ -86,20 +91,16 @@ def last_user(ctx: Context) -> str:
 async def classify(ctx: Context, cleaned_text: str, step: Step | None = None,
                    meta: dict[str, Any] | None = None,
                    profile_task: "asyncio.Task[dict[str, Any]] | None" = None) -> Classification:
-    """До подключения классификатора узнаём команду с кнопки в чате."""
+    """Кнопки чата (точный текст) → регулярки (agent/classify.py) → продолжение прошлого вопроса → модель."""
     text = cleaned_text.casefold().strip().rstrip(".!?")
-    if text in {"верните деньги", "верните ошибочный платёж", "верните ошибочный платеж",
-                "хочу вернуть деньги", "верните деньги за подписку", "требую вернуть деньги"}:
-        return Classification(topic=Topic.MOTIV, intents=[Intent.DISPUTE_CHARGE], confidence=1.0,
-                              entities={"refund": True})
-    if text in {"почему списали деньги", "почему списались деньги", "за что списали деньги",
-                "почему у меня списали деньги", "какая завтра погода и почему у меня списали деньги"}:
-        return Classification(topic=Topic.MOTIV, intents=[Intent.DISPUTE_CHARGE], confidence=1.0)
     # Ответ на уточнение «что именно не работает» (кнопки после «нет связи»)
     last = ctx.history[-1].content if ctx.history and ctx.history[-1].role == "assistant" else ""
     if text in support.CALLS_OPTIONS and support.CALLS_ASK in last:
         return Classification(topic=Topic.MOTIV, intents=[Intent.NO_CONNECTION], confidence=1.0,
                               entities={"call_detail": support.CALLS_OPTIONS[text]})
+    if text == COOLING_HOW_Q.casefold().rstrip("?"):   # кнопка «Пройти проверку» без ссылки на капчу
+        return Classification(topic=Topic.MOTIV, intents=[Intent.INTERNET_DOWN], confidence=1.0,
+                              entities={"cooling_help": True})
     if text in OTHER_QUESTION:
         return Classification(topic=Topic.MOTIV, intents=[Intent.OTHER], confidence=1.0, entities={"other_question": True})
     service = classify_service(text)
@@ -124,6 +125,13 @@ async def classify(ctx: Context, cleaned_text: str, step: Step | None = None,
         if item:
             return Classification(topic=Topic.MOTIV, intents=[Intent.ENABLE_SERVICE], confidence=0.8,
                                   entities={"service_info": item["id"]})
+    # Короткое продолжение («а за что 313?», «не помогло») — разбираем вместе с прошлым вопросом абонента
+    if cls.topic in (Topic.UNCLEAR, Topic.OFFTOPIC) and not cls.entities.get("vague") and last_user(ctx) \
+            and FOLLOW_UP.search(norm(cleaned_text)) and len(norm(cleaned_text).split()) <= 6:
+        joined = classify_text(f"{last_user(ctx)}. {cleaned_text}")
+        if joined.topic is Topic.MOTIV:
+            joined.entities.pop("topup", None)
+            return joined
     # Не узнали — вторая ступень, модель (agent/classify_llm.py): «скок бабок на балике», «а в Турции?»
     if classify_llm.should_try(cls, cleaned_text):
         if step:
@@ -254,6 +262,8 @@ async def handle_one(ctx: Context, cls: Classification, rt: Route, profile: dict
                                               "Или выберите тему:",
                       buttons=[ev.reply_button(label, text) for label, text in CLARIFY_TOPICS[:-1]]
                       + [ev.handoff_button(f"Абонент просит специалиста. Сообщение: {ctx.text[:300]}", "Позвать оператора")])
+    if rt is Route.CLARIFY and cls.entities.get("thanks"):
+        return Answer(route=rt, template_text="Пожалуйста! Если появится вопрос — напишите, помогу.")
     if rt is Route.CLARIFY:
         return Answer(
             route=rt,
@@ -265,6 +275,8 @@ async def handle_one(ctx: Context, cls: Classification, rt: Route, profile: dict
         return Answer(route=Route.CLARIFY, intent=intent,
                       template_text="Напишите вопрос своими словами — постараюсь помочь. Если не получится, передам его оператору.",
                       buttons=[ev.handoff_button("Абонент не нашёл свой вопрос в списке тем.", "Сразу к оператору")])
+    if rt is Route.SOLVE and cls.entities.get("cooling_help") is True:
+        return cooling_help()
     if rt is Route.SOLVE and cls.entities.get("my_number") is True:
         owner = profile.get("owner") if isinstance(profile.get("owner"), dict) else {}
         digits = re.sub(r"\D", "", str(owner.get("msisdn") or ctx.subscriber or ""))[-10:]
@@ -301,7 +313,7 @@ async def handle_one(ctx: Context, cls: Classification, rt: Route, profile: dict
                       handoff={"summary": support.summary(profile, ctx.text, "Абонент просит оператора"),
                                "question": ctx.text[:2000], "intent": intent.value, "checked": []})
     if rt is Route.SOLVE and intent in (Intent.ENABLE_SERVICE, Intent.DISABLE_SERVICE):
-        return service_action(profile, intent, cls.entities.get("service_name", ""))
+        return service_action(profile, intent, cls.entities.get("service_name", ""), ctx.text)
     if intent is Intent.DISPUTE_CHARGE and rt in (Route.SOLVE, Route.HANDOFF):
         return explain_charges(profile, ctx.text, refund=cls.entities.get("refund") is True)
     if rt is Route.SOLVE and intent is Intent.CHECK_BALANCE and cls.entities.get("topup") is True:

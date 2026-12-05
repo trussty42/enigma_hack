@@ -1,0 +1,114 @@
+{"text": "не работает интернет", "label": "internet_down"}
+{"text": "Добрый день, меня зовут Ольга, второй день не грузит интернет, сделайте что-нибудь", "label": "internet_down"}
+{"text": "olya здравствуйте инет не пашет третий день", "label": "internet_down"}
+{"text": "мобильный интернет пропал", "label": "internet_down"}
+{"text": "ничего не открывается, интернета нет совсем", "label": "internet_down"}
+{"text": "в моем регионе отключили интернет, когда включат?", "label": "internet_down"}
+{"text": "не помогло", "label": "internet_down", "prev": "не работает интернет"}
+{"text": "какой у меня тариф", "label": "tariff_info"}
+{"text": "название тарифа", "label": "tariff_info"}
+{"text": "что у меня за тариф и сколько он стоит", "label": "tariff_info"}
+{"text": "подскажите мой тарифный план", "label": "tariff_info"}
+{"text": "условия моего тарифа", "label": "tariff_info"}
+{"text": "Валентина. какой тариф?", "label": "tariff_info"}
+{"text": "что входит в тариф", "label": "tariff_info"}
+{"text": "нет связи", "label": "no_connection"}
+{"text": "мне не дозвониться, исходящие не проходят", "label": "no_connection"}
+{"text": "не ловит сеть", "label": "no_connection"}
+{"text": "не могу позвонить", "label": "no_connection"}
+{"text": "звонки сбрасываются", "label": "no_connection"}
+{"text": "до меня не могут дозвониться", "label": "no_connection"}
+{"text": "телефон пишет нет сети", "label": "no_connection"}
+{"text": "почему у меня списали деньги", "label": "dispute_charge"}
+{"text": "что за списание 230 р", "label": "dispute_charge"}
+{"text": "Верните ошибочный платёж", "label": "dispute_charge"}
+{"text": "Какая завтра погода и почему у меня списали деньги?", "label": "dispute_charge"}
+{"text": "а за что 313?", "label": "dispute_charge", "prev": "почему списали деньги"}
+{"text": "верните деньги за услугу которую я не подключала", "label": "dispute_charge"}
+{"text": "бабки с баланса улетели, за что", "label": "dispute_charge"}
+{"text": "пополнил на 500, где деньги", "label": "payment_missing"}
+{"text": "деньги закинула через сбер а на счёт не пришли", "label": "payment_missing"}
+{"text": "платеж не прошел", "label": "payment_missing"}
+{"text": "оплата не поступила на счет", "label": "payment_missing"}
+{"text": "положил 200 через госуслуги, баланс прежний", "label": "payment_missing"}
+{"text": "не вижу пополнения", "label": "payment_missing"}
+{"text": "не зачислились деньги", "label": "payment_missing"}
+{"text": "заблокируйте номер, телефон украли", "label": "block_unblock"}
+{"text": "разблокировка номера", "label": "block_unblock"}
+{"text": "потерял сим карту", "label": "block_unblock"}
+{"text": "почему номер заблокирован", "label": "block_unblock"}
+{"text": "блокировка симки", "label": "block_unblock"}
+{"text": "хочу заблокировать телефон", "label": "block_unblock"}
+{"text": "интернет очень медленно грузит", "label": "slow_internet"}
+{"text": "низкая скорость", "label": "slow_internet"}
+{"text": "медленный интернет", "label": "slow_internet"}
+{"text": "инет тормозит", "label": "slow_internet"}
+{"text": "скорость интернета маленькая", "label": "slow_internet"}
+{"text": "страницы долго грузятся", "label": "slow_internet"}
+{"text": "хочу перейти на другой тариф подешевле", "label": "change_tariff"}
+{"text": "смена тарифа", "label": "change_tariff"}
+{"text": "поменять тариф", "label": "change_tariff"}
+{"text": "есть тариф выгоднее моего?", "label": "change_tariff"}
+{"text": "переведите на другой тариф", "label": "change_tariff"}
+{"text": "хочу тариф без абонплаты", "label": "change_tariff"}
+{"text": "хочу отключить подписку", "label": "disable_service"}
+{"text": "отключите мне мелодию вместо гудка", "label": "disable_service"}
+{"text": "отключи все услуги", "label": "disable_service"}
+{"text": "сними с меня эту фигню с гороскопами", "label": "disable_service"}
+{"text": "как отключить платные услуги", "label": "disable_service"}
+{"text": "отключить услугу", "label": "disable_service"}
+{"text": "я в Турции интернет не работает", "label": "roaming"}
+{"text": "Сколько стоит роуминг в Грузии", "label": "roaming"}
+{"text": "А в Турции?", "label": "roaming", "prev": "что с роумингом в Европе"}
+{"text": "поеду в Беларусь, симка будет работать?", "label": "roaming"}
+{"text": "роуминг", "label": "roaming"}
+{"text": "за границей интернет дорогой?", "label": "roaming"}
+{"text": "как раздать интернет с телефона на ноут", "label": "settings_modem"}
+{"text": "режим модема", "label": "settings_modem"}
+{"text": "настройки apn", "label": "settings_modem"}
+{"text": "как настроить интернет на телефоне", "label": "settings_modem"}
+{"text": "можно раздавать интернет?", "label": "settings_modem"}
+{"text": "точка доступа для мотива", "label": "settings_modem"}
+{"text": "когда спишется абонплата", "label": "charge_date"}
+{"text": "дата списания", "label": "charge_date"}
+{"text": "когда будет списана абонентская плата", "label": "charge_date"}
+{"text": "какого числа платить за тариф", "label": "charge_date"}
+{"text": "когда спишут за месяц", "label": "charge_date"}
+{"text": "когда списание", "label": "charge_date"}
+{"text": "сколько у меня осталось гигов", "label": "package_limit"}
+{"text": "остаток трафика", "label": "package_limit"}
+{"text": "пакет закончился", "label": "package_limit"}
+{"text": "сколько минут осталось", "label": "package_limit"}
+{"text": "остатки", "label": "package_limit"}
+{"text": "гигабайты закончились", "label": "package_limit"}
+{"text": "подключите 3 гб", "label": "enable_service"}
+{"text": "как подключить мобильный интернет", "label": "enable_service"}
+{"text": "подключить услугу", "label": "enable_service"}
+{"text": "хочу подключить роуминг", "label": "enable_service"}
+{"text": "докупить интернет", "label": "enable_service"}
+{"text": "добавьте гигабайт", "label": "enable_service"}
+{"text": "баланс", "label": "check_balance"}
+{"text": "какой у меня баланс", "label": "check_balance"}
+{"text": "сколько денег", "label": "check_balance"}
+{"text": "что по деньгам", "label": "check_balance"}
+{"text": "сколько пополнить чтобы хватило", "label": "check_balance"}
+{"text": "мой номер 9000000001, какой баланс", "label": "check_balance"}
+{"text": "денег на счету сколько", "label": "check_balance"}
+{"text": "хочу перенести номер в другой регион", "label": "other"}
+{"text": "оператор нужен", "label": "unclear"}
+{"text": "как восстановить сим карту", "label": "other"}
+{"text": "какой у меня номер", "label": "other"}
+{"text": "закрыть договор", "label": "other"}
+{"text": "Здравствуйте", "label": "unclear"}
+{"text": "Мария", "label": "unclear"}
+{"text": "Андрей Петрович", "label": "unclear"}
+{"text": "помогите", "label": "unclear"}
+{"text": "вопрос", "label": "unclear"}
+{"text": "Привет", "label": "unclear"}
+{"text": "у меня проблема", "label": "unclear"}
+{"text": "Расскажи анекдот", "label": "offtopic"}
+{"text": "Кто выиграл чемпионат мира по футболу?", "label": "offtopic"}
+{"text": "напиши код на python", "label": "offtopic"}
+{"text": "посоветуй книгу", "label": "offtopic"}
+{"text": "рецепт блинов", "label": "offtopic"}
+{"text": "какой сегодня день недели", "label": "offtopic"}

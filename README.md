@@ -57,7 +57,15 @@ uvicorn agent.app:app --reload --port 8000
 python -m pytest -q                    # юнит-тесты
 python evals/run_all.py                # сценарии + метрики (диагностика, маршруты, macro-F1, атаки, числа)
 python evals/run_all.py -v -k internet # с ответами агента, только сценарии с «internet» в id
+python evals/run_intents.py            # Macro-F1 намерений на наборе «грязных» фраз (как скрытый набор кейса)
+python evals/run_intents.py -v --set dev   # набор для доводки правил, со всеми ошибками
 ```
+
+**Распознавание намерений.** `evals/intents_test.jsonl` — 219 размеченных фраз в стиле чата (приветствия, имена,
+номера, суммы, сленг, два вопроса в одном, продолжения прошлого вопроса), по 12–13 на каждое из 15 намерений,
+плюс `other`, `unclear`, `offtopic`. `evals/intents_dev.jsonl` — 114 других фраз: правила правим только по нему,
+тестовый набор лишь измеряем. Фраза идёт тем же путём, что в агенте: фильтр атак → регулярки → (с `LLM_CLASSIFY=1`) модель.
+Регулярки без модели: Macro-F1 по 15 намерениям — 0,968 на тестовом наборе (было 0,769 до доводки правил по dev).
 С настоящей моделью (запущен контейнер `gpt2giga`):
 ```bash
 LLM_PHRASE=1 LLM_CLASSIFY=1 LLM_BASE_URL=http://localhost:8090/v1 python evals/run_all.py -v

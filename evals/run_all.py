@@ -189,6 +189,8 @@ def button_matches(expected: list, btn: dict) -> bool:
         return btn.get("service_id") == value[0] and btn.get("action") == value[1]
     if kind == "link":
         return value in btn.get("url", "")
+    if kind == "reply":
+        return value in btn.get("label", "")
     return True
 
 
