@@ -349,4 +349,6 @@ button { font-family: inherit; }
 .sms-notice-top { display: flex; justify-content: space-between; font-size: 11px; color: #aeaeb2; text-transform: uppercase; letter-spacing: .3px; }
 .sms-notice-tt { font-size: 14px; font-weight: 600; margin-top: 2px; }
 .sms-notice-tx { font-size: 13px; color: #e5e5ea; margin-top: 1px; }
+button.sms-notice { border: none; font: inherit; text-align: left; width: auto; }
+.sms-notice-code { font-size: 15px; letter-spacing: 1px; color: #fff; }
 @keyframes sms-in { from { transform: translateY(-120%); opacity: 0; } to { transform: none; opacity: 1; } }
