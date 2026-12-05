@@ -10,8 +10,6 @@
 import json
 import os
 
-from internet import internet_events
-
 import httpx
 from fastapi import FastAPI, Header
 from fastapi.middleware.cors import CORSMiddleware
@@ -47,10 +45,6 @@ async def stand(method: str, path: str, token: str, **kw) -> dict:
 
 async def handle(msg: ChatIn, token: str):
     """Асинхронный генератор событий. Здесь будет ваш агент."""
-    if msg.message.strip().casefold().rstrip(".!?") in {"не работает интернет", "не работает инет"}:
-        async for event in internet_events(token, stand):
-            yield event
-        return
     yield {"type": "status", "label": "Получаю данные абонента…"}
     profile = await stand("GET", "/profile", token)
     yield {"type": "status", "label": "Ищу в базе знаний…"}

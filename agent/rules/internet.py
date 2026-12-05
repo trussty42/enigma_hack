@@ -2,8 +2,8 @@
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
 
 
-def message(text, buttons=()):
-    return {"type": "message", "text": text, "buttons": list(buttons)}
+from agent import events
+from agent.contracts import Answer, Intent, Route
 
 
 def number(value):
@@ -36,22 +36,22 @@ def unpaid_fee(profile):
     amount = max(Decimal(1), fee - balance + Decimal("0.01"))
     amount = amount.quantize(Decimal("0.01"), rounding=ROUND_CEILING)
     if amount > number(profile["payment_limit"]["left_rub"]):
-        return message("Абонплата не списана. Для пополнения недостаточно оставшегося лимита.",
-                       [{"kind": "handoff", "label": "Обратиться к оператору",
-                         "summary": "Абонплата не списана, суммы в пределах лимита недостаточно."}])
-    label = f"{amount:.2f}".replace(".", ",") + " ₽"
-    return message(f"Абонплата не списана. Пополните баланс минимум на {label}, "
-                   "затем включите и выключите авиарежим.",
-                   [{"kind": "topup", "label": f"Пополнить на {label}", "amount": float(amount)}])
+        return offer_operator("Абонплата не списана. Для пополнения недостаточно оставшегося лимита.")
+    return Answer(route=Route.SOLVE, intent=Intent.INTERNET_DOWN,
+                  template_text=f"Абонплата не списана. Пополните баланс минимум на {events.rub(amount)}, "
+                                "затем включите и выключите авиарежим.",
+                  facts_used={"topup": amount}, buttons=[events.topup_button(amount)])
 
 
-async def internet_events(token, stand):
-    yield {"type": "status", "label": "Проверяю остатки и списание абонплаты…"}
-    profile = await stand("GET", "/profile", token)
+def offer_operator(reason):
+    return Answer(route=Route.SOLVE, intent=Intent.INTERNET_DOWN,
+                  template_text=f"{reason} Передать вопрос оператору?",
+                  buttons=[events.handoff_button(f"Не работает интернет. {reason}")])
+
+
+def diagnose_internet(profile):
     try:
         answer = unpaid_fee(profile)
     except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError):
         answer = None
-    yield answer or message("По данным профиля не удалось подтвердить причину. Передать вопрос оператору?",
-                            [{"kind": "handoff", "label": "Передать оператору",
-                              "summary": "Не работает интернет. Проверен профиль, причина не установлена."}])
+    return answer or offer_operator("По данным профиля не удалось подтвердить причину.")

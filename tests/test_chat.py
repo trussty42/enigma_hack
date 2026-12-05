@@ -40,3 +40,26 @@ def test_chat_requires_token():
 
 def test_health():
     assert TestClient(app_module.app).get("/health").json() == {"ok": True}
+
+
+def test_internet_chat_with_local_profile(tmp_path, monkeypatch):
+    from pathlib import Path
+    profile = json.loads((Path(__file__).parent / "fixtures/internet_fee_unpaid.json").read_text())
+    calls = []
+
+    def fixture_stand(request):
+        calls.append((request.method, request.url.path, request.headers["Authorization"]))
+        return httpx.Response(200, json=profile)
+
+    monkeypatch.setattr(app_module, "LOG_DIR", tmp_path)
+    tc = client_with_stand(fixture_stand)
+    try:
+        response = tc.post("/chat", json={"message": "Не работает интернет", "history": []},
+                           headers={"Authorization": TOKEN})
+        assert response.headers["content-type"].startswith("text/event-stream")
+        stream = events(response)
+        assert stream[0]["type"] == "status"
+        assert stream[-1]["buttons"][0]["amount"] == 190.01
+        assert calls == [("GET", "/profile", TOKEN)]
+    finally:
+        tc.__exit__(None, None, None)

@@ -20,6 +20,7 @@ from typing import Any
 
 from . import events as ev
 from .contracts import Answer, Classification, Context, GuardVerdict, Intent, Route, Topic
+from .rules.internet import diagnose_internet
 from .stand import StandClient, StandError
 
 log = logging.getLogger("agent.pipeline")
@@ -42,7 +43,9 @@ def guard(ctx: Context) -> GuardVerdict:
 
 
 async def classify(ctx: Context, cleaned_text: str) -> Classification:
-    """ЗАГЛУШКА (Соня): всегда «неясно» → агент уточняет тему кнопками."""
+    """До подключения классификатора узнаём команду с кнопки в чате."""
+    if cleaned_text.casefold().strip().rstrip(".!?") in {"не работает интернет", "не работает инет"}:
+        return Classification(topic=Topic.MOTIV, intents=[Intent.INTERNET_DOWN], confidence=1.0)
     return Classification(topic=Topic.UNCLEAR, confidence=0.0)
 
 
@@ -66,6 +69,9 @@ async def handle(ctx: Context, cls: Classification, rt: Route, profile: dict[str
             buttons=[ev.reply_button(label, text) for label, text in TOP_TOPICS],
         )
     intent = cls.intents[0] if cls.intents else Intent.OTHER
+    if intent is Intent.INTERNET_DOWN and rt is Route.SOLVE:
+        await step("Проверяю остатки и списание абонплаты…")
+        return diagnose_internet(profile)
     await step("Готовлю ответ…")
     return Answer(route=Route.SOLVE, intent=intent,
                   template_text="Этот вопрос я пока не умею решать сам. Могу передать его оператору.",
