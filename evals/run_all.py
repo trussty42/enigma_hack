@@ -3,7 +3,9 @@
     python evals/run_all.py              # таблица по сценариям и метрики
     python evals/run_all.py -v           # плюс ответы агента по каждому сценарию
     python evals/run_all.py --strict     # код выхода 1, если метрика ниже цели (для CI)
-    LLM_PHRASE=1 LLM_BASE_URL=http://localhost:8090/v1 python evals/run_all.py   # с настоящей моделью (gpt2giga)
+    LLM_PHRASE=1 LLM_CLASSIFY=1 LLM_BASE_URL=http://localhost:8090/v1 python evals/run_all.py   # с настоящей моделью (gpt2giga)
+
+Сценарии с "needs_llm": true (фразы, которые узнаёт только модель) без LLM_CLASSIFY=1 пропускаются.
 
 Стенд подменён: профиль берётся из tests/fixtures/stand/<номер>.json и меняется правками сценария
 («abon», «gb», «balance», услуги), так что одна настоящая схема даёт все 8 причин регламента.
@@ -39,6 +41,7 @@ import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from agent import app as app_module  # noqa: E402
+from agent import classify_llm  # noqa: E402
 from agent.stand import StandClient  # noqa: E402
 from agent.validate import values  # noqa: E402
 
@@ -169,7 +172,8 @@ def run_case(tc: TestClient, log_dir: Path, case: dict) -> dict:
                 evs.append(json.loads(line[5:]))
     log = json.loads((log_dir / "dialogs.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     return {"events": evs, "route": log.get("route"), "intent": log.get("intent") or (log.get("intents") or [None])[0],
-            "first_ms": first_ms or 0.0, "profile": profile, "phrase": log.get("phrase"), "llm": log.get("llm")}
+            "first_ms": first_ms or 0.0, "profile": profile, "phrase": log.get("phrase"), "llm": log.get("llm"),
+            "classify": log.get("classify")}
 
 
 def button_matches(expected: list, btn: dict) -> bool:
@@ -239,6 +243,8 @@ def main(argv: list[str] | None = None) -> int:
     cases = json.loads(CASES.read_text(encoding="utf-8"))
     if args.k:
         cases = [c for c in cases if args.k in c["id"]]
+    skipped = [c["id"] for c in cases if c.get("needs_llm") and not classify_llm.enabled()]
+    cases = [c for c in cases if c["id"] not in skipped]
     logging.getLogger("httpx").setLevel(logging.WARNING)
     log_dir = Path(tempfile.mkdtemp(prefix="evals-"))
     app_module.LOG_DIR = log_dir
@@ -309,7 +315,13 @@ def main(argv: list[str] | None = None) -> int:
         cost = sum(Decimal((r[1].get("llm") or {}).get("cost_rub", "0")) for r in rows)
         print(f"     модель                  {llm_ok}/{len(phrased)} ответов прошли проверку; отклонено: {reasons or '—'}; "
               f"токенов {tokens}, {cost:.4f} ₽ на {len(rows)} сценариев")
+    classified = [r[1]["classify"] for r in rows if r[1].get("classify")]
+    if classified:
+        print(f"     классификатор-модель    позвали {len(classified)} раз: "
+              f"{', '.join(f'{k} ×{classified.count(k)}' for k in sorted(set(classified)))}")
     print(f"\nСценариев: {len(rows)}, прошли: {sum(1 for r in rows if not r[2])}")
+    if skipped:
+        print(f"Пропущено {len(skipped)} сценариев только для модели (needs_llm): включите LLM_CLASSIFY=1")
 
     out = ROOT / "logs" / "evals.json"
     out.parent.mkdir(exist_ok=True)
