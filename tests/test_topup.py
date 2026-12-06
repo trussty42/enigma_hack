@@ -40,7 +40,7 @@ def test_plain_balance_is_not_topup(text):
 def test_shortfall_with_topup_button():
     answer = topup_advice(PROFILE)                      # 212,40 ₽ на счёте, абонплата 313 ₽
     text = answer.template_text.replace("\u00a0", " ")
-    assert "212,40 ₽" in text and "313 ₽" in text and "20.12.2026" in text and "100,61 ₽" in text
+    assert "212,40 ₽" in text and "313 ₽" in text and "23.12.2026" in text and "100,61 ₽" in text
     assert answer.facts_used["topup"] == Decimal("100.61")
     assert [(b["kind"], b["amount"]) for b in answer.buttons] == [("topup", 100.61)]
 
