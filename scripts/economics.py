@@ -76,13 +76,24 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  диалог ({args.messages} сообщ.) — {per_message * args.messages:.4f} ₽")
     print(f"  1000 диалогов — {per_message * args.messages * 1000:.2f} ₽")
     print("\nСкорость (цель кейса: до первого ответа или статуса — медиана ≤ 1,5 с, 95-й перцентиль ≤ 5 с):")
-    print(f"  первый статус: медиана {pct(first, 0.5):.0f} мс, p95 {pct(first, 0.95):.0f} мс")
+    print(f"  первый статус: медиана {pct(first, 0.5):.1f} мс, p95 {pct(first, 0.95):.1f} мс (на сервере агента)")
     print(f"  весь ответ:    медиана {pct(total, 0.5) / 1000:.2f} с, p95 {pct(total, 0.95) / 1000:.2f} с")
     if llm_ms:
         print(f"  модель:        медиана {pct(llm_ms, 0.5):.0f} мс, p95 {pct(llm_ms, 0.95):.0f} мс на сообщение с моделью")
     print("\nМаршруты: " + ", ".join(f"{k} {v}" for k, v in routes.most_common()))
     if stages:
         print("Классификация: " + ", ".join(f"{k} {v}" for k, v in stages.most_common()))
+    phrases = Counter(r.get("phrase") for r in rows if r.get("phrase"))
+    if phrases:
+        print("Переписывание ответа: " + ", ".join(f"{k} {v}" for k, v in phrases.most_common()))
+    errors = sum(v for k, v in (stages + phrases).items() if "llm_error" in k or "timeout" in k)
+    if not llm:
+        print("\n! Модель ни разу не ответила: цена 0 ₽ — это режим без модели, а не цена с моделью.")
+        if errors:
+            print(f"  Ошибок/таймаутов модели: {errors} — проверьте, что gpt2giga запущен и LLM_BASE_URL указывает на него"
+                  " (вне Docker: http://localhost:8090/v1).")
+        elif phrases.get("template") == sum(phrases.values()):
+            print("  Модель выключена (LLM_PHRASE=0 / LLM_CLASSIFY=0): check_live.py без --llm так и работает.")
     return 0
 
 
