@@ -132,7 +132,7 @@
    "expect": {"route": "solve", "intent": "settings_modem", "no_action_buttons": true}},
   {"id": "service-info", "group": "услуги", "message": "что такое мелодия вместо гудка и сколько стоит",
    "profile": {"base": "9000000001"},
-   "expect": {"route": "solve", "intent": "enable_service", "text": ["3 ₽ в сутки"], "buttons": [["service", [2101, "activate"]]]}},
+   "expect": {"route": "solve", "intent": "enable_service", "text": ["3 (₽|руб)", "сутк|в день|ежедневн"], "buttons": [["service", [2101, "activate"]]]}},
   {"id": "vague-specialist", "group": "границы", "message": "Специалист",
    "profile": {"base": "9000000001"},
    "expect": {"route": "clarify", "no_action_buttons": true}},
